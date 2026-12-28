@@ -37,10 +37,15 @@ static void hostWindow_Init()
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
+    /* For checks: TT_WINDOW_SIZE=3840x2160 */
+    int width = 1280, height = 720;
+    if (const char* const pSize = getenv("TT_WINDOW_SIZE")) {
+        sscanf(pSize, "%dx%d", &width, &height);
+    }
     s_pWindow = SDL_CreateWindow(
         "Rockstar Table Tennis",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        1280, 720,
+        width, height,
         SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN);
 
     if (!s_pWindow) {

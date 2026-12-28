@@ -34,8 +34,11 @@ layout(std140, binding = 2) uniform SharedConstants {
     vec2 g_PositionScale;
     vec4 g_ClipPlane;
     float g_AlphaThreshold;
+    float g_PositionStep;
+    vec2 g_PictureSize;
     uvec4 g_IndexedVertices[8];
 };
+vec2 gameSize(ivec2 size) { return vec2(size) == g_PictureSize ? vec2(1280.0, 720.0) : vec2(size); }
 #define SELECT(TYPE, BOOLS) \
 TYPE selectWrapper(BOOLS which, TYPE a, TYPE b) { return mix(b, a, which); }
 SELECT(float, bool)
@@ -455,7 +458,7 @@ private:
             Expect(".");
             name = Take();
             if (name == "iPos") {
-                return {"gl_FragCoord", 'f', 4};
+                return {"(gl_FragCoord * vec4(g_PositionStep, g_PositionStep, 1.0, 1.0))", 'f', 4};
             }
             if (name == "oDepth") {
                 return {"gl_FragDepth", 'f', 1};
@@ -532,7 +535,7 @@ private:
             Expect(",");
             const Value offset = Convert(Expression(), 'f', size);
             if (offset.m_text.find_first_of("123456789", offset.m_text.find('(')) != std::string::npos) {
-                place += " + " + offset.m_text + " / vec" + std::to_string(size) + "(textureSize(" + sampler + ", 0))";
+                place += " + " + offset.m_text + (size == 2 ? " / gameSize" : " / vec3") + "(textureSize(" + sampler + ", 0))";
             }
         }
         Expect(")");

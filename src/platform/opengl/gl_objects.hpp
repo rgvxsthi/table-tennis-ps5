@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 #include "platform/platform.h"
@@ -30,12 +31,30 @@ void   GetWindowSize(int& width, int& height);
 void   SwapWindow();
 double GetRefreshRate();
 
+// ── The size of the picture: gl_renderer.cpp ─────────────────────────────────────────────────────────────────────────
+
+/** The game always believes that this is the size of its screen. */
+constexpr uint32_t kScreenWidth = 1280, kScreenHeight = 720;
+
+/**
+ * How many pixels a target or the destination of a resolve gets for each one of the game, in both directions. Only what is as
+ * large as the screen gets more than one, by the setting for the resolution. The others are shadow maps, the mirrored court,
+ * and the steps of blurs, whose shaders count in pixels: with more of them the blur would be another one.
+ */
+float  GetScale(uint32_t width, uint32_t height);
+/** Pixels of a length, or of a place, of the game. */
+inline int32_t ToPixels(int32_t length, float scale) {
+    return static_cast<int32_t>(std::lround(static_cast<float>(length) * scale));
+}
+
 // ── Textures: gl_textures.cpp ────────────────────────────────────────────────────────────────────────────────────────
 
 struct Texture {
     GLuint      m_name;
     SamplerKind m_kind;
-    uint32_t    m_width, m_height, m_levelCount;
+    uint32_t    m_width, m_height, m_levelCount;    // for the game
+    float       m_scale;                 // see GetScale
+    GLenum      m_format;
     bool        m_isTarget;              // the destination of a resolve
     int         m_targetChannels[4];     // the part of the colour that each component gets in a resolve; -1: zero
     uint32_t    m_words[6];              // the description it was made from
@@ -47,6 +66,12 @@ const Texture* GetTexture(D3DResource* pResource);
 bool           IsUnchanged(D3DResource* pResource);
 /** For a resolve. */
 const Texture* GetTargetTexture(D3DResource* pResource);
+/** With glTextureStorage2D. False if there is no memory; then the next picture gets fewer lines. */
+bool           CreateStorage(GLuint texture, GLsizei levels, GLenum format, GLsizei width, GLsizei height);
+/** The whole first level, for the same picture in another size. scale: pixels of the first one for each of the second. */
+void           CopyPixels(GLuint from, GLuint to, GLsizei width, GLsizei height, float scale);
+/** After GetScale has changed. They keep what they show, because the game shows some of them for many pictures. */
+void           ResizeTargetTextures();
 /** Zeros in all parts. */
 GLuint         GetEmptyTexture(SamplerKind kind);
 /** states: 20, by D3DSAMPLERSTATETYPE / 4. */

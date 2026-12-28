@@ -58,6 +58,16 @@ Code that is not the game's own stands in four folders:
 
 Which addresses belong to which library is in [LIBRARY_CODE.md](LIBRARY_CODE.md).
 
+## The picture with OpenGL
+
+The game always draws for a screen of 1280 x 720. The setting `resolution` gives 720, 1080, 1440 or 2160 lines to the targets that have this size, and to the textures that they are copied to; everything in `gl_renderer.cpp` that has a place or a size counts in pixels of the game and is multiplied at the end. A change takes effect with the next picture. If there is no memory for so many lines, the picture gets fewer, and the log says so.
+
+|Size for the game|What it is|More pixels|
+|-|-|-|
+|1280 x 720|the court, its depth, the finished picture and the copies of them|yes|
+|640 x 360, 320 x 180, 160 x 90 and smaller|steps of the depth of field, the bloom and the brightness; the mirrored court and its blur|no: the shaders blur by a number of pixels, so more of them would give another picture. All of it is soft anyway|
+|1120 x 704, 1440 x 1280, 640 x 480|shadow maps|no: they belong to the lamps, not to the screen|
+
 ## Files of the game
 
 On Apple's systems the program reads only files that were converted ahead of time; nothing is converted while the game runs. The sound banks are the exception, see Sound. The program converts them itself at its first start, see [apple/INSTALLER.md](apple/INSTALLER.md); the scripts in `tools/assets` do the same for developers. Files of another converter version or with another layout of the classes are refused. The shaders are described in [apple/SHADERS.md](apple/SHADERS.md).
@@ -79,6 +89,7 @@ On Apple's systems the program reads only files that were converted ahead of tim
 |`TT_MOTION`|0 or 1 switches Motion Controls for one run, on Apple's systems|
 |`TT_FIXED_STEP`|how far the game goes on with each picture. 0: by the time that has passed, as usual. 1: by 1/60 s, as on the console, so that the same buttons at the same pictures give the same game; `TT_BUTTONS`, `TT_PICTURES` and `TT_BALL_TEST` do that by themselves. A larger number: that many pictures per second, all of the same length; for checks of the game at other rates|
 |`TT_MOTION_BLUR`|0 leaves out the motion blur of the players and the paddles, with OpenGL. Without it the setting `motion_blur` counts|
+|`TT_WINDOW_SIZE`|size of the window on Linux, like `3840x2160`; the pictures of `TT_PICTURES` have it too|
 |`TT_GRAPHICS`, `TT_WINDOW_SIZE`, `TT_TOUCH`, `TT_TAPS`, `TT_SAFE_AREA`|see [apple/GRAPHICS.md](apple/GRAPHICS.md)|
 
 The console shows 60 pictures per second, and the game counts on it: each one is 1/60 s of the game. On a host there are as many as it can draw, and the game goes on by the time that has passed (`include/platform/host_frame_time.hpp`). What the game adds or takes away once per picture goes through the functions `hostFrameTime_` there; for the console they return what they get. New code must not count pictures either. Below 30 pictures per second the game gets slower instead of taking longer steps.

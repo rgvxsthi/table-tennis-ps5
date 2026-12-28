@@ -128,14 +128,16 @@ bool CreateTexture(D3DResource& resource, bool isTarget, Texture& texture) {
     }
     texture.m_levelCount = std::min(host::Field(words.m_word4, 6, 4) + 1, mostLevels);
     texture.m_isTarget = isTarget;
+    texture.m_format = pFormat->m_internalFormat;
+    texture.m_scale = isTarget && texture.m_kind == SamplerKind::k2D ? GetScale(size.m_width, size.m_height) : 1.0f;
     const GLsizei levels = static_cast<GLsizei>(texture.m_levelCount);
-    const GLsizei width = static_cast<GLsizei>(size.m_width);
-    const GLsizei height = static_cast<GLsizei>(size.m_height);
+    const GLsizei width = ToPixels(static_cast<int32_t>(size.m_width), texture.m_scale);
+    const GLsizei height = ToPixels(static_cast<int32_t>(size.m_height), texture.m_scale);
     glCreateTextures(GetTarget(texture.m_kind), 1, &texture.m_name);
     if (texture.m_kind == SamplerKind::k3D) {
         glTextureStorage3D(texture.m_name, levels, pFormat->m_internalFormat, width, height, static_cast<GLsizei>(size.m_depth));
     } else {
-        glTextureStorage2D(texture.m_name, levels, pFormat->m_internalFormat, width, height);
+        CreateStorage(texture.m_name, levels, pFormat->m_internalFormat, width, height);
     }
     GLint swizzle[4];
     std::fill_n(texture.m_targetChannels, 4, -1);
@@ -283,6 +285,30 @@ const Texture* GetTargetTexture(D3DResource* pResource) {
         return nullptr;
     }
     return &(s_state.m_textures[pResource] = texture);
+}
+
+void ResizeTargetTextures() {
+    for (auto& [pResource, texture] : s_state.m_textures) {
+        const float scale = GetScale(texture.m_width, texture.m_height);
+        if (!texture.m_isTarget || texture.m_kind != SamplerKind::k2D || texture.m_scale == scale) {
+            continue;
+        }
+        const GLuint old = texture.m_name;
+        GLint swizzle[4];
+        glGetTextureParameteriv(old, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+        const GLsizei width = ToPixels(static_cast<int32_t>(texture.m_width), scale);
+        const GLsizei height = ToPixels(static_cast<int32_t>(texture.m_height), scale);
+        glCreateTextures(GL_TEXTURE_2D, 1, &texture.m_name);
+        if (!CreateStorage(texture.m_name, static_cast<GLsizei>(texture.m_levelCount), texture.m_format, width, height)) {
+            glDeleteTextures(1, &texture.m_name);
+            texture.m_name = old;
+            return;
+        }
+        glTextureParameteriv(texture.m_name, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+        CopyPixels(old, texture.m_name, width, height, texture.m_scale / scale);
+        glDeleteTextures(1, &old);
+        texture.m_scale = scale;
+    }
 }
 
 GLuint GetEmptyTexture(SamplerKind kind) {

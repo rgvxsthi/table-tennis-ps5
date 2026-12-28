@@ -34,7 +34,8 @@ struct SharedConstants {
     float           m_positionScale[2];
     float           m_clipPlane[4];
     float           m_alphaThreshold;
-    uint32_t        m_reserved[3];
+    float           m_positionStep;                             // the game's pixels in one of the target
+    float           m_pictureSize[2];                           // of what is as large as the screen, in pixels
     IndexedVertices m_indexedVertices[8];                       // by usage index of the position
 };
 static_assert(sizeof(SharedConstants) == 208, "the layout in the shaders");

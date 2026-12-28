@@ -82,7 +82,9 @@ struct Program {
 
 struct Target {
     GLuint   m_name;
-    uint32_t m_width, m_height;
+    GLenum   m_format;
+    uint32_t m_width, m_height;    // for the game
+    float    m_scale;              // see GetScale
 };
 using TargetKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>;    // first tile, format, width, height
 
@@ -182,7 +184,11 @@ struct State {
     std::map<Attachments, GLuint>                      m_framebuffers;
     uint32_t                                           m_tiledWidth, m_tiledHeight;
     std::vector<Clear>                                 m_clears;         // that nothing has needed yet, in their order
-    uint32_t                                           m_width, m_height;    // of the targets in use
+    uint32_t                                           m_width, m_height;    // of the targets in use, for the game
+    float                                              m_scale;              // of the same
+    float                                              m_pictureScale;       // of what is as large as the screen
+    int                                                m_wantedSize, m_size; // of the setting, and what there is memory for
+    bool                                               m_lacksMemory;        // for a texture of the last picture
 
     Constants                                          m_vertexConstants, m_pixelConstants;     // of the last call
     LastDraw                                           m_last;
@@ -235,11 +241,12 @@ void main() {
 
 const char kCopyColorText[] = R"(#version 450 core
 layout(binding = 0) uniform sampler2D s_Source;
-layout(location = 0) uniform ivec2 u_Offset;
+layout(location = 0) uniform vec3 u_Place;      // offset and scale
 layout(location = 1) uniform ivec4 u_Channels;
 layout(location = 0) out vec4 o_Color;
 void main() {
-    vec4 color = texelFetch(s_Source, clamp(ivec2(gl_FragCoord.xy) + u_Offset, ivec2(0), textureSize(s_Source, 0) - 1), 0);
+    ivec2 place = ivec2(gl_FragCoord.xy * u_Place.z + u_Place.xy);
+    vec4 color = texelFetch(s_Source, clamp(place, ivec2(0), textureSize(s_Source, 0) - 1), 0);
     for (int i = 0; i < 4; ++i)
         o_Color[i] = u_Channels[i] >= 0 ? color[u_Channels[i]] : 0.0;
 }
@@ -247,10 +254,11 @@ void main() {
 
 const char kCopyDepthText[] = R"(#version 450 core
 layout(binding = 0) uniform sampler2D s_Source;
-layout(location = 0) uniform ivec2 u_Offset;
+layout(location = 0) uniform vec3 u_Place;
 layout(location = 0) out vec4 o_Color;
 void main() {
-    o_Color = vec4(texelFetch(s_Source, clamp(ivec2(gl_FragCoord.xy) + u_Offset, ivec2(0), textureSize(s_Source, 0) - 1), 0).x);
+    ivec2 place = ivec2(gl_FragCoord.xy * u_Place.z + u_Place.xy);
+    o_Color = vec4(texelFetch(s_Source, clamp(place, ivec2(0), textureSize(s_Source, 0) - 1), 0).x);
 }
 )";
 
@@ -264,10 +272,11 @@ void main() { o_Color = u_Color; }
 const char kShowText[] = R"(#version 450 core
 layout(binding = 0) uniform sampler2D s_Picture;
 layout(binding = 1) uniform sampler2D s_Ramp;
+layout(location = 0) uniform vec2 u_First;
 layout(location = 0) in vec2 v_Place;
 layout(location = 0) out vec4 o_Color;
 void main() {
-    vec3 place = (clamp(texture(s_Picture, v_Place).rgb, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
+    vec3 place = (clamp(texture(s_Picture, max(v_Place, u_First)).rgb, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
     o_Color = vec4(texture(s_Ramp, vec2(place.r, 0.5)).r, texture(s_Ramp, vec2(place.g, 0.5)).g,
                    texture(s_Ramp, vec2(place.b, 0.5)).b, 1.0);
 }
@@ -326,11 +335,13 @@ bool IsSwitchedOn(hostSetting setting) {
     return value == 2 ? s_state.m_pictureCount / 600 % 2 != 0 : value != 0;
 }
 
-/** With motion blur it is not proven yet that the picture stays the same. Only 3 does it there. */
+/** With motion blur or more lines it is not proven yet that the picture stays the same. Only 3 does it there. */
 bool MergesDraws() {
-    const bool isProven = hostScene_ReplacesMotionBlur();
+    const bool isProven = hostScene_ReplacesMotionBlur() && hostSettings_Get(HOST_SETTING_RESOLUTION) == 0;
     return (isProven || hostSettings_Get(HOST_SETTING_MERGE_DRAWS) == 3) && IsSwitchedOn(HOST_SETTING_MERGE_DRAWS);
 }
+
+void ChoosePictureSize();
 
 void Prepare() {
     s_state.m_isReady = true;
@@ -344,6 +355,7 @@ void Prepare() {
     glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
     glEnable(GL_SCISSOR_TEST);
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    ChoosePictureSize();
     glCreateVertexArrays(1, &s_state.m_vertexArray);
     glBindVertexArray(s_state.m_vertexArray);
     glCreateFramebuffers(1, &s_state.m_copyFramebuffer);
@@ -500,6 +512,50 @@ GLenum GetTargetFormat(uint32_t dataFormat) {
     }
 }
 
+void CreateTargetTexture(Target& target) {
+    target.m_scale = GetScale(target.m_width, target.m_height);
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.m_name);
+    CreateStorage(target.m_name, 1, target.m_format, ToPixels(static_cast<int32_t>(target.m_width), target.m_scale),
+                  ToPixels(static_cast<int32_t>(target.m_height), target.m_scale));
+    if (target.m_format == GL_DEPTH32F_STENCIL8) {
+        const float depth = 1.0f;
+        glClearTexImage(target.m_name, 0, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    } else {
+        glClearTexImage(target.m_name, 0, GL_RGBA, GL_FLOAT, nullptr);
+    }
+}
+
+/** Between two pictures: does what the player has chosen. */
+void ChoosePictureSize() {
+    static const float kScales[] = {1.0f, 1.5f, 2.0f, 3.0f};    // 720, 1080, 1440 and 2160 lines
+    const int wanted = hostSettings_Get(HOST_SETTING_RESOLUTION);
+    if (std::exchange(s_state.m_wantedSize, wanted) != wanted) {
+        s_state.m_size = wanted;
+    }
+    for (;;) {
+        if (std::exchange(s_state.m_lacksMemory, false) && s_state.m_size > 0) {
+            --s_state.m_size;
+            std::fprintf(stderr, "[opengl] there is not enough memory, the picture gets %d lines\n",
+                         ToPixels(kScreenHeight, kScales[s_state.m_size]));
+        }
+        const float scale = kScales[s_state.m_size];
+        if (scale == s_state.m_pictureScale) {
+            break;
+        }
+        s_state.m_pictureScale = scale;
+        for (const auto& [attachments, framebuffer] : std::exchange(s_state.m_framebuffers, {})) {
+            glDeleteFramebuffers(1, &framebuffer);
+        }
+        for (auto& [key, target] : s_state.m_targets) {
+            if (target.m_scale != GetScale(target.m_width, target.m_height)) {
+                glDeleteTextures(1, &target.m_name);
+                CreateTargetTexture(target);
+            }
+        }
+        ResizeTargetTextures();
+    }
+}
+
 const Target* GetTarget(D3DResource* pSurface, bool isDepthStencil) {
     if (pSurface == nullptr) {
         return nullptr;
@@ -515,15 +571,8 @@ const Target* GetTarget(D3DResource* pSurface, bool isDepthStencil) {
         target.m_width = size.m_width;
         target.m_height = size.m_height;
         // The game asks for 4 samples for each pixel of the court. They are never made.
-        const GLenum format = isDepthStencil ? GL_DEPTH32F_STENCIL8 : GetTargetFormat(dataFormat);
-        glCreateTextures(GL_TEXTURE_2D, 1, &target.m_name);
-        glTextureStorage2D(target.m_name, 1, format, static_cast<GLsizei>(size.m_width), static_cast<GLsizei>(size.m_height));
-        if (isDepthStencil) {
-            const float depth = 1.0f;
-            glClearTexImage(target.m_name, 0, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
-        } else {
-            glClearTexImage(target.m_name, 0, GL_RGBA, GL_FLOAT, nullptr);
-        }
+        target.m_format = isDepthStencil ? GL_DEPTH32F_STENCIL8 : GetTargetFormat(dataFormat);
+        CreateTargetTexture(target);
     }
     return &target;
 }
@@ -545,6 +594,7 @@ bool BindTargets(const Attachments& attachments) {
         if (pTarget != nullptr) {
             width = std::min(width, pTarget->m_width);
             height = std::min(height, pTarget->m_height);
+            s_state.m_scale = pTarget->m_scale;    // the same for all of them
         }
     };
     std::for_each_n(attachments.m_pColors, 4, limit);
@@ -850,6 +900,13 @@ bool FindFirstVertex(const hostDrawState& state, const Program& program, int32_t
     return firstVertex >= 0;
 }
 
+/** rect: in pixels of the game. */
+void SetScissor(const hostRect& rect, float scale) {
+    const GLint left = ToPixels(rect.m_left, scale);
+    const GLint top = ToPixels(rect.m_top, scale);
+    glScissor(left, top, ToPixels(rect.m_right, scale) - left, ToPixels(rect.m_bottom, scale) - top);
+}
+
 /** Puts pixels and the two conventions for the centre of a pixel right. */
 void SetPosition(const hostDrawState& state, SharedConstants& constants) {
     const auto get = [&state](uint32_t renderState) { return state.m_pRenderStates[renderState / 4]; };
@@ -874,11 +931,17 @@ void SetPosition(const hostDrawState& state, SharedConstants& constants) {
         constants.m_positionOffset[0] = -1.0f + half / width;
         constants.m_positionOffset[1] = 1.0f - half / height;
     }
-    const GLint x = static_cast<GLint>(area.m_x);
-    const GLint y = static_cast<GLint>(area.m_y);
-    glViewport(x, y, static_cast<GLsizei>(area.m_width), static_cast<GLsizei>(area.m_height));
-    glScissor(x, y, static_cast<GLsizei>(area.m_width), static_cast<GLsizei>(area.m_height));
+    // The offsets above stay half a pixel of the game: its shaders count on that when they read another target.
+    const float scale = s_state.m_scale;
+    glViewportIndexedf(0, static_cast<float>(area.m_x) * scale, static_cast<float>(area.m_y) * scale,
+                       static_cast<float>(area.m_width) * scale, static_cast<float>(area.m_height) * scale);
+    const GLint left = static_cast<GLint>(area.m_x);
+    const GLint top = static_cast<GLint>(area.m_y);
+    SetScissor({left, top, left + static_cast<GLint>(area.m_width), top + static_cast<GLint>(area.m_height)}, scale);
     glDepthRangef(area.m_minZ, area.m_maxZ);
+    constants.m_positionStep = 1.0f / scale;
+    constants.m_pictureSize[0] = static_cast<float>(kScreenWidth) * s_state.m_pictureScale;
+    constants.m_pictureSize[1] = static_cast<float>(kScreenHeight) * s_state.m_pictureScale;
 }
 
 void SetTextures(const hostDrawState& state, const Program& program) {
@@ -1385,7 +1448,8 @@ void FinishPendingDraw() {
 
 /** glClearBuffer takes the PS5's library two calls for colour and depth, and small targets its processor. So this draws. */
 void ClearWithTriangle(const Clear& clear) {
-    glViewport(0, 0, static_cast<GLsizei>(s_state.m_width), static_cast<GLsizei>(s_state.m_height));
+    glViewport(0, 0, ToPixels(static_cast<int32_t>(s_state.m_width), s_state.m_scale),
+               ToPixels(static_cast<int32_t>(s_state.m_height), s_state.m_scale));
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);
     glDisable(GL_CLIP_DISTANCE0);
@@ -1415,8 +1479,7 @@ void ClearNow(const Clear& clear) {
     if (!BindTargets(clear.m_attachments)) {
         return;
     }
-    const hostRect& rect = clear.m_rect;
-    glScissor(rect.m_left, rect.m_top, rect.m_right - rect.m_left, rect.m_bottom - rect.m_top);
+    SetScissor(clear.m_rect, s_state.m_scale);
     if (s_state.m_clearsFast) {
         ClearWithTriangle(clear);
         return;
@@ -1533,6 +1596,32 @@ void SavePicture(uint32_t number, int width, int height) {
 }
 
 }  // namespace
+
+bool CreateStorage(GLuint texture, GLsizei levels, GLenum format, GLsizei width, GLsizei height) {
+    glGetError();    // an old one
+    glTextureStorage2D(texture, levels, format, width, height);
+    if (glGetError() == GL_OUT_OF_MEMORY) {
+        s_state.m_lacksMemory = true;
+        return false;
+    }
+    return true;
+}
+
+void CopyPixels(GLuint from, GLuint to, GLsizei width, GLsizei height, float scale) {
+    static const GLint kChannels[] = {GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA};    // as they are in the memory
+    glTextureParameteriv(from, GL_TEXTURE_SWIZZLE_RGBA, kChannels);
+    glNamedFramebufferTexture(s_state.m_copyFramebuffer, GL_COLOR_ATTACHMENT0, to, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_state.m_copyFramebuffer);
+    glBindTextureUnit(0, from);
+    glBindSampler(0, 0);
+    glProgramUniform3f(s_state.m_copyColor, 0, 0.0f, 0.0f, scale);
+    glProgramUniform4i(s_state.m_copyColor, 1, 0, 1, 2, 3);
+    Cover(s_state.m_copyColor, 0, 0, width, height);
+}
+
+float GetScale(uint32_t width, uint32_t height) {
+    return width == kScreenWidth && height == kScreenHeight ? s_state.m_pictureScale : 1.0f;
+}
 
 }  // namespace opengl
 
@@ -1729,11 +1818,16 @@ void hostRenderer_Resolve(const hostDrawState& state, uint32_t source, const hos
     glBindTextureUnit(0, pTarget->m_name);
     glBindSampler(0, 0);
     const GLuint program = isDepth ? s_state.m_copyDepth : s_state.m_copyColor;
-    glProgramUniform2i(program, 0, rect.m_left - destinationX, rect.m_top - destinationY);
+    // Both can have more pixels than the game knows of.
+    const float to = pTexture->m_scale;
+    glProgramUniform3f(program, 0, static_cast<float>(rect.m_left - destinationX) * pTarget->m_scale,
+                       static_cast<float>(rect.m_top - destinationY) * pTarget->m_scale, pTarget->m_scale / to);
     if (!isDepth) {
         glProgramUniform4iv(program, 1, 1, pTexture->m_targetChannels);
     }
-    Cover(program, area.m_left, area.m_top, area.m_right - area.m_left, area.m_bottom - area.m_top);
+    const GLint left = ToPixels(area.m_left, to);
+    const GLint top = ToPixels(area.m_top, to);
+    Cover(program, left, top, ToPixels(area.m_right, to) - left, ToPixels(area.m_bottom, to) - top);
 }
 
 void hostRenderer_SetTiledSize(uint32_t width, uint32_t height) {
@@ -1771,6 +1865,10 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
         glBindSampler(0, s_state.m_linearSampler);
         glBindTextureUnit(1, s_state.m_gammaRamp);
         glBindSampler(1, s_state.m_linearSampler);
+        // The game moves everything by half a pixel of its own. With smaller ones the first row and column stay empty, so the
+        // second ones are shown there too.
+        const float first = pTexture->m_scale > 1.0f ? 1.5f / pTexture->m_scale : 0.0f;
+        glProgramUniform2f(s_state.m_show, 0, first / static_cast<float>(pictureWidth), first / static_cast<float>(pictureHeight));
         glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);    // the first row of the window is the lower one
         Cover(s_state.m_show, (width - shownWidth) / 2, (height - shownHeight) / 2, shownWidth, shownHeight);
         glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
@@ -1806,6 +1904,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
     s_state.m_hasFewConstants = IsSwitchedOn(HOST_SETTING_FEW_CONSTANTS);
     s_state.m_uploaded = 0;
     ShowPicture();
+    ChoosePictureSize();
 }
 
 void hostRenderer_SetGammaRamp(const uint16_t* pRed, const uint16_t* pGreen, const uint16_t* pBlue) {

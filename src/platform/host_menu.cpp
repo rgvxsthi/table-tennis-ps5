@@ -26,6 +26,7 @@ struct Line {
 };
 /** From top to bottom. */
 constexpr Line kLines[] = {
+    {HOST_SETTING_RESOLUTION, true, "Resolution", {"720p", "1080p", "1440p", "4K"}},
     {HOST_SETTING_MOTION_BLUR, true, "Motion blur", {"Off", "On"}},
     {HOST_SETTING_SHOW_SPEED, true, "Show FPS", {"Off", "On"}},
 };
