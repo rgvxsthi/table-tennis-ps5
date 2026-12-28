@@ -980,6 +980,16 @@ void SetAlphaTest(const uint32_t* pRenderStates, SharedConstants& constants) {
     }
 }
 
+/** Before each drawing call: also one that draws nothing has new constants, and the game sends them only once. */
+void ForgetOldConstants(const hostDrawState& state) {
+    if (state.m_hasNewVertexConstants) {
+        s_state.m_vertexConstants = {};
+    }
+    if (state.m_hasNewPixelConstants) {
+        s_state.m_pixelConstants = {};
+    }
+}
+
 /**
  * Whether PrepareToDraw would set everything as it is, but for the vertices. So the calls differ in nothing that the shaders
  * read. Clears and resolves finish the calls that wait. After a fence, or when the game says that it has written to them,
@@ -987,7 +997,8 @@ void SetAlphaTest(const uint32_t* pRenderStates, SharedConstants& constants) {
  */
 bool NeedsSameState(const hostDrawState& state) {
     const LastDraw& last = s_state.m_last;
-    if (!s_state.m_mergesDraws || state.m_hasNewVertexConstants || state.m_hasNewPixelConstants || state.m_vertexShader != last.m_vertexShader ||
+    if (!s_state.m_mergesDraws || s_state.m_vertexConstants.m_buffer == 0 || s_state.m_pixelConstants.m_buffer == 0 ||
+        state.m_vertexShader != last.m_vertexShader ||
         state.m_pixelShader != last.m_pixelShader || state.m_booleans != last.m_booleans ||
         state.m_vertexElementCount != last.m_elements.size() ||
         std::memcmp(&state.m_viewport, &last.m_viewport, sizeof(last.m_viewport)) != 0 ||
@@ -1068,10 +1079,10 @@ bool PrepareToDraw(const hostDrawState& state, bool hasOwnVertices) {
     const auto bind = [](GLuint binding, const Upload& upload, size_t size) {
         glBindBufferRange(GL_UNIFORM_BUFFER, binding, upload.m_buffer, upload.m_offset, static_cast<GLsizeiptr>(size));
     };
-    if (s_state.m_vertexConstants.m_buffer == 0 || state.m_hasNewVertexConstants) {
+    if (s_state.m_vertexConstants.m_buffer == 0) {
         s_state.m_vertexConstants = UploadBytes(state.m_pVertexConstants, kConstantsSize);
     }
-    if (s_state.m_pixelConstants.m_buffer == 0 || state.m_hasNewPixelConstants) {
+    if (s_state.m_pixelConstants.m_buffer == 0) {
         s_state.m_pixelConstants = UploadBytes(state.m_pPixelConstants, kConstantsSize);
     }
     bind(kVertexConstantsBinding, s_state.m_vertexConstants, kConstantsSize);
@@ -1473,6 +1484,7 @@ void hostRenderer_DrawIndexed(const hostDrawState& state, uint32_t primitiveType
                               uint32_t firstIndex, uint32_t indexCount) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
     const Stopwatch stopwatch;
+    ForgetOldConstants(state);
     if (state.m_indexAddress == 0 || indexCount == 0 || !UseContext()) {
         return;
     }
@@ -1514,6 +1526,7 @@ void hostRenderer_DrawIndexed(const hostDrawState& state, uint32_t primitiveType
 void* hostRenderer_DrawVertices(const hostDrawState& state, uint32_t primitiveType, uint32_t count, uint32_t stride) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
     const Stopwatch stopwatch;
+    ForgetOldConstants(state);
     PendingDraw& draw = s_state.m_pending;
     const uint32_t cornerCount = primitiveType == kRectangles ? count / 3 : 0;
     const size_t size = static_cast<size_t>(count + cornerCount) * stride + 1;
