@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "platform/host_address.h"
+#include "platform/host_settings.h"
 #include "platform/xenon_format.hpp"
 
 namespace opengl {
@@ -1145,13 +1146,18 @@ void SavePicture(uint32_t number, int width, int height) {
 
 using namespace opengl;
 
-bool hostScene_ReplacesMotionBlur() {
-    static const bool s_isLeftOut = [] {
-        const char* const pText = std::getenv("TT_MOTION_BLUR");
-        return pText != nullptr && std::strcmp(pText, "0") == 0;
-    }();
-    return s_isLeftOut;
+static bool IsMotionBlurOff() {
+    static const char* const s_pText = std::getenv("TT_MOTION_BLUR");
+    return s_pText != nullptr ? std::strcmp(s_pText, "0") == 0 : hostSettings_Get(HOST_SETTING_MOTION_BLUR) == 0;
 }
+
+/** Changes only between two pictures: the game asks several times while it draws one. */
+static std::atomic<bool>& GetMotionBlurOff() {
+    static std::atomic<bool> s_isOff = IsMotionBlurOff();
+    return s_isOff;
+}
+
+bool hostScene_ReplacesMotionBlur() { return GetMotionBlurOff(); }
 
 uint32_t hostRenderer_AddShader(const void* pContainer, size_t size) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
@@ -1316,6 +1322,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
         return;
     }
     FinishPendingDraw();
+    GetMotionBlurOff() = IsMotionBlurOff();
     const uint32_t number = ++s_state.m_pictureCount;
     if (std::exchange(s_state.m_hasNewGamma, false)) {
         glTextureSubImage2D(s_state.m_gammaRamp, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_SHORT, s_state.m_gamma);

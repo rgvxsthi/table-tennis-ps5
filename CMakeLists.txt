@@ -62,6 +62,7 @@ set(SOURCES
     src/platform/host_crash.c
     src/platform/host_frame_time.cpp
     src/platform/host_heap.c
+    src/platform/host_settings.cpp
     src/platform/host_stack.c
     src/platform/host_text.c
     src/platform/host_thread.c
