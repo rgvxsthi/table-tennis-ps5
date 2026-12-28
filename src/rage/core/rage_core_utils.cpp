@@ -85,7 +85,11 @@ extern "C" int __crt_main_entry(int argc, char** argv);     // @ 0x820C0128, src
 int main(int argc, char** argv) {
     hostInstaller_Run();
     argv[0] = const_cast<char*>(hostFiles_GetProgramName(argv[0]));
+#if TT_PLATFORM_XBOX360
+    return __crt_main_entry(argc, argv);
+#else
     return hostStack_RunMain(__crt_main_entry, argc, argv);
+#endif
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
