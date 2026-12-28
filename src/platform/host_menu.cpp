@@ -24,6 +24,7 @@ struct Line {
     const char* m_pName;
     const char* m_pValues[4];   // as many as hostSettings_GetValueCount
 };
+constexpr bool kIsPs5 = TT_PLATFORM_PS5;     // only its controllers have been done
 /** From top to bottom. */
 constexpr Line kLines[] = {
     {HOST_SETTING_RESOLUTION, true, "Resolution", {"720p", "1080p", "1440p", "4K"}},
@@ -32,6 +33,9 @@ constexpr Line kLines[] = {
     {HOST_SETTING_UPSCALER, true, "Upscaling", {"Smooth", "Sharp (FSR)"}},
     {HOST_SETTING_HD_TEXTURES, true, "HD textures", {"Off", "On"}},
     {HOST_SETTING_MOTION_BLUR, true, "Motion blur", {"Off", "On"}},
+    {HOST_SETTING_VIBRATION, kIsPs5, "Vibration", {"Off", "Original", "Fine"}},
+    {HOST_SETTING_LIGHT_BAR, kIsPs5, "Light bar", {"Off", "On"}},
+    {HOST_SETTING_PAD_SPEAKER, kIsPs5, "Controller speaker", {"Off", "Low", "Medium", "High"}},
     {HOST_SETTING_SHOW_SPEED, true, "Show FPS", {"Off", "On"}},
 };
 constexpr int kLineCount = static_cast<int>(std::size(kLines));

@@ -1010,8 +1010,10 @@ elseif(TT_PS5)
         src/platform/ps5/host_exit.c
         src/platform/ps5/host_files.c
         src/platform/ps5/host_input.cpp
+        src/platform/ps5/host_pad.cpp
         src/platform/ps5/host_screens.c
         src/platform/ps5/host_window.cpp
+        src/platform/ps5/pad_game.cpp
         src/platform/opengl/gl_effects.cpp
         src/platform/opengl/gl_hd_textures.cpp
         src/platform/opengl/gl_overlay.cpp

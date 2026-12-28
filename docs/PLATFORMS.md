@@ -44,6 +44,7 @@ The code of the game is written for the Xbox 360 and stays as the original has i
 |`host_controls_page.hpp`|the line Motion Controls in the game options, see [apple/MOTION_CONTROLS.md](apple/MOTION_CONTROLS.md)|yes|same code, not tested|empty|
 |`host_motion.hpp`, `host_latency.hpp`|swings with a flick, and controllers that are read as late as possible, see [apple/MOTION_CONTROLS.md](apple/MOTION_CONTROLS.md)|yes|same code, not tested|empty|
 |`host_menu.h`|the settings of this port in a menu over the game: R3 held, directional pad to the left|empty|empty|drawn by `gl_overlay.cpp`|
+|`host_events.hpp`|moments of a match for the controller: its speaker, fine vibration and light; only on the PlayStation 5|empty|empty|empty|
 |`host_heap.h`, `host_thread.h`|memory in the 32-bit range, thread-local block|yes|not tested|yes|
 
 On the PlayStation 5 the window, sound, controllers and folders have files of their own in `src/platform/ps5`; the renderer, the movies and the decoder for the sounds are those of the desktop. See [PS5.md](PS5.md).

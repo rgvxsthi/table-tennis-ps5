@@ -13,10 +13,12 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include "host_pad.h"
 #include "sce.h"
 
 _Noreturn void _exit(int status)
 {
+    hostPad_Stop();
     const int32_t result = sceSystemServiceLoadExec("exit", NULL);
     fprintf(stderr, "[host] the end, with %d; the system says %x\n", status, (unsigned)result);
     for (;;) {

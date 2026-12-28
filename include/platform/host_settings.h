@@ -18,6 +18,9 @@ typedef enum hostSetting {
     HOST_SETTING_SHARPENING,        /* 0 off, 1 low, 2 high */
     HOST_SETTING_UPSCALER,          /* if the screen has more lines than the picture: 0 smooth, 1 sharp (FSR 1) */
     HOST_SETTING_HD_TEXTURES,       /* 0 off, 1 on */
+    HOST_SETTING_VIBRATION,         /* 0 off, 1 as in the original, 2 fine */
+    HOST_SETTING_LIGHT_BAR,         /* 0 off, 1 on */
+    HOST_SETTING_PAD_SPEAKER,       /* volume of the controller's speaker: 0 off, 1 low, 2 medium, 3 high */
     HOST_SETTING_SHOW_SPEED,        /* pictures per second in a corner: 0 off, 1 on */
     HOST_SETTING_MERGE_DRAWS,       /* not in the menu. Calls with the same state become one: 0 off, 1 on, 2 in turns, 3 always */
     HOST_SETTING_FAST_CLEARS,       /* not in the menu. Clears wait and are drawn: 0 off, 1 on, 2 in turns */

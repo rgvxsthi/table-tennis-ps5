@@ -3,6 +3,7 @@
  * Rockstar Presents Table Tennis
  *
  * Not part of the original game. The homebrew toolchain has these libraries to link against, but no headers for them.
+ * None of these functions may be weak: the console's loader leaves the address of a weak import at null, also when it exists.
  */
 #pragma once
 
@@ -60,9 +61,25 @@ int32_t scePadClose(int32_t pad);
 int32_t scePadReadState(int32_t pad, ScePadState* state);
 int32_t scePadSetVibration(int32_t pad, const ScePadVibration* vibration);
 
+/* Only a DualSense has these. */
+
+typedef struct ScePadColor {
+    uint8_t m_red, m_green, m_blue, m_unused;
+} ScePadColor;
+
+/** Fine: the two actuators play the sound of an output of the type kSceAudioVibration. */
+enum { kScePadVibrationFine = 1, kScePadVibrationMotors = 2 };
+
+int32_t scePadSetLightBar(int32_t pad, const ScePadColor* color);
+/** The colour that the console gives the player. */
+int32_t scePadResetLightBar(int32_t pad);
+int32_t scePadSetVibrationMode(int32_t pad, int32_t mode);
+
 /* ── Sound ───────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
-enum { kSceAudioUserSystem = 0xFF, kSceAudioInt16Channels8 = 2 };
+enum { kSceAudioUserSystem = 0xFF };
+enum { kSceAudioPadSpeaker = 4, kSceAudioVibration = 10 };     /* types, for the controller of one user */
+enum { kSceAudioInt16Mono = 0, kSceAudioInt16Stereo = 1, kSceAudioInt16Channels8 = 2 };
 
 int32_t sceAudioOutInit(void);
 int32_t sceAudioOutOpen(int32_t user, int32_t type, int32_t index, uint32_t frameCount, uint32_t sampleRate, uint32_t format);
