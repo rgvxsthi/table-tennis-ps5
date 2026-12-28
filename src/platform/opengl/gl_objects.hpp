@@ -11,7 +11,13 @@
 
 #include "platform/platform.h"
 
+#if TT_PLATFORM_PS5
+#define GL_GLEXT_PROTOTYPES 1
+#include <GL/gl.h>
+#include <GL/glext.h>
+#else
 #include <GL/glew.h>
+#endif
 
 #include "platform/host_renderer.hpp"
 #include "platform/opengl/glsl_translator.hpp"

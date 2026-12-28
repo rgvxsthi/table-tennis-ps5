@@ -8,7 +8,7 @@
 
 #include "platform/platform.h"
 
-#if !TT_PLATFORM_XBOX360 && !defined(_WIN32)
+#if !TT_PLATFORM_XBOX360 && !TT_PLATFORM_PS5 && !defined(_WIN32)      /* PlayStation 5: src/platform/ps5/host_crash.c */
 
 #include <execinfo.h>
 #include <signal.h>

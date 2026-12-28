@@ -13,7 +13,7 @@
 #include "platform/host_heap.h"
 #include "rage/resource_memory.hpp"
 
-/** The compiler relies on it: 16 on most systems. */
+/** The compiler relies on it: 16, on the PlayStation 5 32. */
 static constexpr std::size_t kAlignment = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
 
 void* operator new(std::size_t size) {

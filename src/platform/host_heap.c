@@ -114,6 +114,41 @@ static void CreateArena(void)
     s_runs->m_size = sizeof(s_reserved);
 }
 
+#elif TT_PLATFORM_PS5
+
+int64_t sceKernelGetDirectMemorySize(void);
+int32_t sceKernelAllocateDirectMemory(int64_t start, int64_t end, size_t size, size_t alignment, int type, int64_t* memory);
+int32_t sceKernelMapDirectMemory(void** address, size_t size, int protection, int flags, int64_t memory, size_t alignment);
+
+/** An app gets only some 400 MB from mmap. Direct memory is what games use; it has no such limit. */
+static void CreateArena(void)
+{
+    enum { kAlignment = 0x200000, kCachedMemory = 12 };
+    const uint64_t first = 0x10000000u, last = 0xF0000000u;
+    const uint64_t step = 0x10000000;
+    int64_t memory = 0;
+    if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), kArenaSize, kAlignment, kCachedMemory, &memory) == 0) {
+        for (uint64_t hint = first; hint + kArenaSize <= last; hint += step) {
+            void* arena = (void*)(uintptr_t)hint;
+            if (sceKernelMapDirectMemory(&arena, kArenaSize, PROT_READ | PROT_WRITE, 0, memory, kAlignment) != 0) {
+                continue;
+            }
+            if ((uint64_t)(uintptr_t)arena + kArenaSize <= last) {
+                memset(arena, 0, kArenaSize);       /* unlike that of mmap it may have old contents */
+                s_arena = (uint8_t*)arena;
+                s_arenaEnd = s_arena + kArenaSize;
+                s_runs = (FreeRun*)arena;
+                s_runs->m_pNext = NULL;
+                s_runs->m_size = kArenaSize;
+                return;
+            }
+            munmap(arena, kArenaSize);
+        }
+    }
+    fprintf(stderr, "[host] There is no room for the heap of %d MB in the 32-bit address range.\n", kArenaSize >> 20);
+    abort();
+}
+
 #else
 
 /** Takes the address range for the heap. The pages cost nothing until they are used. */

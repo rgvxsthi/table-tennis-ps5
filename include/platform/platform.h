@@ -8,12 +8,13 @@
  *     TT_PLATFORM_XBOX360    the console. Its own libraries are used, and nothing of the host is compiled.
  *     TT_PLATFORM_MACOS
  *     TT_PLATFORM_IOS        iPadOS too
+ *     TT_PLATFORM_PS5        the homebrew toolchain for the PlayStation 5, with OpenGL
  *     TT_PLATFORM_DESKTOP    everything else: SDL2 and OpenGL
  *
  * TT_PLATFORM_APPLE is 1 for macOS and iOS. Ask with "#if TT_PLATFORM_X", never with #ifdef.
  *
  * The game itself does not ask. It calls the interfaces in this folder, which are empty for the console, and CMakeLists.txt
- * picks one implementation of each: src/platform/apple (macos, ios) or src/platform/desktop. See docs/PLATFORMS.md.
+ * picks one implementation of each: src/platform/apple (macos, ios), src/platform/ps5 or src/platform/desktop. See docs/PLATFORMS.md.
  *
  * TT_PLATFORM_PC is an old flag that the tester of the decompilation still passes, together with a PowerPC target. It means
  * nothing here.
@@ -29,6 +30,8 @@
 #elif TARGET_OS_IOS && !TARGET_OS_MACCATALYST
 #define TT_PLATFORM_IOS 1
 #endif
+#elif defined(__PROSPERO__)
+#define TT_PLATFORM_PS5 1
 #else
 #define TT_PLATFORM_DESKTOP 1
 #endif
@@ -42,13 +45,16 @@
 #ifndef TT_PLATFORM_IOS
 #define TT_PLATFORM_IOS 0
 #endif
+#ifndef TT_PLATFORM_PS5
+#define TT_PLATFORM_PS5 0
+#endif
 #ifndef TT_PLATFORM_DESKTOP
 #define TT_PLATFORM_DESKTOP 0
 #endif
 
 #define TT_PLATFORM_APPLE (TT_PLATFORM_MACOS || TT_PLATFORM_IOS)
 
-#if TT_PLATFORM_XBOX360 + TT_PLATFORM_MACOS + TT_PLATFORM_IOS + TT_PLATFORM_DESKTOP != 1
+#if TT_PLATFORM_XBOX360 + TT_PLATFORM_MACOS + TT_PLATFORM_IOS + TT_PLATFORM_PS5 + TT_PLATFORM_DESKTOP != 1
 #error "platform.h: exactly one platform has to be chosen; this system is not known"
 #endif
 

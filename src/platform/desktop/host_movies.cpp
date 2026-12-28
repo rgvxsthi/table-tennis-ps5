@@ -8,7 +8,7 @@
  */
 #include "platform/platform.h"
 
-#if TT_PLATFORM_DESKTOP
+#if TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5
 
 #include "platform/host_log.h"
 #include "platform/host_movies.hpp"
