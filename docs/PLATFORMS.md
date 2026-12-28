@@ -42,6 +42,7 @@ The code of the game is written for the Xbox 360 and stays as the original has i
 |`host_display.hpp`, `host_scene.hpp`, `host_shadows.hpp`, `host_graphics_page.hpp`|shape of the picture, effects, soft shadows and their page in the options, see [apple/GRAPHICS.md](apple/GRAPHICS.md)|yes|same code|empty|
 |`host_controls_page.hpp`|the line Motion Controls in the game options, see [apple/MOTION_CONTROLS.md](apple/MOTION_CONTROLS.md)|yes|same code, not tested|empty|
 |`host_motion.hpp`, `host_latency.hpp`|swings with a flick, and controllers that are read as late as possible, see [apple/MOTION_CONTROLS.md](apple/MOTION_CONTROLS.md)|yes|same code, not tested|empty|
+|`host_menu.h`|the settings of this port in a menu over the game: R3 held, directional pad to the left|empty|empty|drawn by `gl_overlay.cpp`|
 |`host_heap.h`, `host_thread.h`|memory in the 32-bit range, thread-local block|yes|not tested|yes|
 
 The replacement of the console's libraries that all hosts share is in `src/platform` (Direct3D, effects, resource files) and `src/xam` (kernel, network, profiles; `src/xam/live` for Xbox Live).

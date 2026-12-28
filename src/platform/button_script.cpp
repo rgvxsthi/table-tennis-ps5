@@ -44,6 +44,7 @@ constexpr struct {
     {"y", XINPUT_GAMEPAD_Y, 0, 0},
     {"lb", XINPUT_GAMEPAD_LEFT_SHOULDER, 0, 0},
     {"rb", XINPUT_GAMEPAD_RIGHT_SHOULDER, 0, 0},
+    {"rthumb", XINPUT_GAMEPAD_RIGHT_THUMB, 0, 0},
     {"stickup", 0, 0, 32767},
     {"stickdown", 0, 0, -32767},
     {"stickleft", 0, -32767, 0},

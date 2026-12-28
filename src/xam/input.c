@@ -10,6 +10,7 @@
 #include "live/player.h"
 #include "platform/host_achievements.h"
 #include "platform/host_input.h"
+#include "platform/host_menu.h"
 #include "user.h"
 
 #include <stdbool.h>
@@ -41,6 +42,7 @@ uint32_t XamInputGetState(uint32_t dwUserIndex, uint32_t dwFlags, XINPUT_STATE* 
     if (User_IsScreenOpen()) {
         memset(&pad, 0, sizeof(pad));       /* the player is typing his password */
     }
+    hostMenu_FilterPad(dwUserIndex, &pad);
     XINPUT_STATE* const state = &s_pads[dwUserIndex].m_state;
     if (!wasConnected) {
         memset(state, 0, sizeof(*state));

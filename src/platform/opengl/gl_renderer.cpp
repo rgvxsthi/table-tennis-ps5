@@ -33,6 +33,7 @@
 
 #include "platform/host_address.h"
 #include "platform/host_settings.h"
+#include "platform/opengl/gl_overlay.hpp"
 #include "platform/xenon_format.hpp"
 
 namespace opengl {
@@ -1347,6 +1348,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
         glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);    // the first row of the window is the lower one
         Cover(s_state.m_show, (width - shownWidth) / 2, (height - shownHeight) / 2, shownWidth, shownHeight);
         glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
+        DrawOverlay(width, height, s_state.m_vertexArray);
         SavePicture(number, width, height);
     }
     if (number <= 3 || number % 600 == 0 || IsInList(std::getenv("TT_PICTURES"), number)) {

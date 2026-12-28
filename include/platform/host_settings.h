@@ -2,8 +2,8 @@
  * host_settings.h - what the player can choose about this port
  * Rockstar Presents Table Tennis
  *
- * Not part of the original game. The settings are numbers in the file port_settings.txt beside the saved games. They
- * can change while the game runs, so ask for them each time and keep no copy. Any thread.
+ * Not part of the original game. The settings are numbers in the file port_settings.txt beside the saved games. The menu
+ * over the game changes them while it runs, so ask for them each time and keep no copy. Any thread.
  */
 #pragma once
 
@@ -13,6 +13,7 @@ extern "C" {
 
 typedef enum hostSetting {
     HOST_SETTING_MOTION_BLUR,       /* 0 off, 1 as in the original */
+    HOST_SETTING_SHOW_SPEED,        /* pictures per second in a corner: 0 off, 1 on */
     HOST_SETTING_COUNT
 } hostSetting;
 

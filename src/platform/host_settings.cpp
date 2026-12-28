@@ -30,6 +30,7 @@ struct Setting {
 };
 constexpr Setting kSettings[HOST_SETTING_COUNT] = {
     {"motion_blur", 2, 1},
+    {"show_speed", 2, 0},
 };
 
 std::atomic<int> s_values[HOST_SETTING_COUNT];
