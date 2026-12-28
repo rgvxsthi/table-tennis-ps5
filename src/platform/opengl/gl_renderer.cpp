@@ -191,10 +191,28 @@ struct State {
     bool                                               m_mergesDraws;    // HOST_SETTING_MERGE_DRAWS, for this picture
     std::atomic<uint32_t>                              m_pictureCount;
     uint32_t                                           m_drawCount, m_skippedCount, m_mergedCount;
+    int64_t                                            m_drawTicks, m_showTicks;    // since the last line in the log
 };
 
 // Never destroyed: at the end of the program other threads can still draw while the static objects go away.
 State& s_state = *new State();
+
+int64_t ReadTicks() {
+#if defined(__x86_64__)
+    return static_cast<int64_t>(__builtin_ia32_rdtsc());    // the PS5 needs almost 0.001 ms to tell the time
+#else
+    return std::chrono::steady_clock::now().time_since_epoch().count();
+#endif
+}
+
+/** Counts the time that the game's thread spends in the renderer. */
+class Stopwatch {
+public:
+    ~Stopwatch() { s_state.m_drawTicks += ReadTicks() - m_start; }
+
+private:
+    const int64_t m_start = ReadTicks();
+};
 
 // ── The renderer's own shaders ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -329,6 +347,18 @@ void Prepare() {
         }
         s_state.m_hasNewGamma = true;
     }
+}
+
+void SendBlocks();
+
+/** With a thread of the library, as on the PS5, this waits until that has done all drawing calls. */
+void ShowPicture() {
+    const int64_t start = ReadTicks();
+    SwapWindow();
+    SendBlocks();
+    const int64_t ticks = ReadTicks() - start;
+    s_state.m_showTicks += ticks;
+    s_state.m_drawTicks -= ticks;       // the function that is running now counts them too
 }
 
 /** False if this thread cannot draw. The first one that asks gets the context, until hostRenderer_ReleaseThread. */
@@ -1442,6 +1472,7 @@ uint32_t hostRenderer_AddShader(const void* pContainer, size_t size) {
 void hostRenderer_DrawIndexed(const hostDrawState& state, uint32_t primitiveType, int32_t baseVertex,
                               uint32_t firstIndex, uint32_t indexCount) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
     if (state.m_indexAddress == 0 || indexCount == 0 || !UseContext()) {
         return;
     }
@@ -1482,6 +1513,7 @@ void hostRenderer_DrawIndexed(const hostDrawState& state, uint32_t primitiveType
 
 void* hostRenderer_DrawVertices(const hostDrawState& state, uint32_t primitiveType, uint32_t count, uint32_t stride) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
     PendingDraw& draw = s_state.m_pending;
     const uint32_t cornerCount = primitiveType == kRectangles ? count / 3 : 0;
     const size_t size = static_cast<size_t>(count + cornerCount) * stride + 1;
@@ -1527,6 +1559,7 @@ void* hostRenderer_DrawVertices(const hostDrawState& state, uint32_t primitiveTy
 void hostRenderer_Clear(const hostDrawState& state, const hostRect& rect, uint32_t colorMask, bool clearsDepth,
                         bool clearsStencil, const float* pColor, float depth, uint32_t stencil) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
     if (!UseContext()) {
         return;
     }
@@ -1554,6 +1587,7 @@ void hostRenderer_Clear(const hostDrawState& state, const hostRect& rect, uint32
 void hostRenderer_Resolve(const hostDrawState& state, uint32_t source, const hostRect* pRect, D3DResource* pResource,
                           int32_t destinationX, int32_t destinationY, uint32_t level, uint32_t face) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
     if (!UseContext()) {
         return;
     }
@@ -1610,6 +1644,7 @@ void hostRenderer_SetTiledSize(uint32_t width, uint32_t height) {
 
 void hostRenderer_Present(D3DResource* pFrontBuffer) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
     if (!UseContext()) {
         return;
     }
@@ -1648,18 +1683,27 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
         const auto time = std::chrono::steady_clock::now();
         const double seconds = std::chrono::duration<double>(time - std::exchange(s_lastTime, time)).count();
         const uint32_t pictures = number - std::exchange(s_lastNumber, number);
+        static int64_t s_lastTicks = ReadTicks();
+        const int64_t ticks = ReadTicks();
+        const double length = seconds * 1000.0 / static_cast<double>(ticks - std::exchange(s_lastTicks, ticks) + 1) / pictures;
         std::fprintf(stderr, "[opengl] picture %u: %u drawing calls, %u of them left out, %u merged, %zu KB, "
                              "%.1f pictures a second\n",
                      number, s_state.m_drawCount, s_state.m_skippedCount, s_state.m_mergedCount, s_state.m_uploaded / 1024,
                      seconds > 0 ? pictures / seconds : 0);
+        const double drawTime = static_cast<double>(std::exchange(s_state.m_drawTicks, 0)) * length;
+        const double showTime = static_cast<double>(std::exchange(s_state.m_showTicks, 0)) * length;
+        if (number > 1) {
+            std::fprintf(stderr, "[opengl] of the %.1f ms for each picture %.1f are the game, %.1f its drawing calls, %.1f the "
+                                 "wait for OpenGL and the screen\n",
+                         seconds * 1000.0 / pictures, seconds * 1000.0 / pictures - drawTime - showTime, drawTime, showTime);
+        }
     }
     s_state.m_drawCount = 0;
     s_state.m_skippedCount = 0;
     s_state.m_mergedCount = 0;
     s_state.m_mergesDraws = MergesDraws();
     s_state.m_uploaded = 0;
-    SwapWindow();
-    SendBlocks();
+    ShowPicture();
 }
 
 void hostRenderer_SetGammaRamp(const uint16_t* pRed, const uint16_t* pGreen, const uint16_t* pBlue) {
