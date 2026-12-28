@@ -255,6 +255,22 @@ const Texture* GetTexture(D3DResource* pResource) {
     return &(s_state.m_textures[pResource] = texture);
 }
 
+bool IsUnchanged(D3DResource* pResource) {
+    {
+        std::lock_guard<std::mutex> lock(s_state.m_mutex);
+        if (!s_state.m_forgotten.empty()) {
+            return false;
+        }
+    }
+    const auto found = s_state.m_textures.find(pResource);
+    if (found == s_state.m_textures.end()) {
+        return false;
+    }
+    uint32_t words[6];
+    CopyWords(*pResource, words);
+    return std::memcmp(words, found->second.m_words, sizeof(words)) == 0;
+}
+
 const Texture* GetTargetTexture(D3DResource* pResource) {
     if (const Texture* const pTexture = Find(pResource)) {
         if (pTexture->m_isTarget) {

@@ -43,6 +43,8 @@ struct Texture {
 
 /** With the contents that the game has in its memory. Null if the format is not known. */
 const Texture* GetTexture(D3DResource* pResource);
+/** Whether GetTexture gave out this one already and would do so again. It does not touch OpenGL. */
+bool           IsUnchanged(D3DResource* pResource);
 /** For a resolve. */
 const Texture* GetTargetTexture(D3DResource* pResource);
 /** Zeros in all parts. */
