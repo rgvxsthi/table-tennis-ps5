@@ -10,12 +10,13 @@
  *   converted/shaders   the shaders, compiled for this device
  *   converted/mods      what the files in the folder "Mods" change
  *   game                the sound banks
- *   installed.json      what was installed; installing.txt is there while it is not finished
+ *   installed.json      what was installed, and the movies in "game"; installing.txt is there while it is not finished
  */
 #pragma once
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -78,8 +79,9 @@ uint64_t GetInstalledSize(const InstallPlace& place);
 /** What has to be written yet, where the movies stay as they are and there are no shaders. */
 uint64_t GetMissingSize(const GameSource& source, const InstallPlace& place);
 
-/** Converts the archives into a folder, or goes on. `begin` gets how many files there are and their size on the disc. */
-void ConvertArchives(const GameSource& source, const std::string& folder, const ConvertOptions& options,
+/** Converts the archives into a folder, or goes on. `begin` gets how many files there are and their size on the disc. No other
+ *  program can install there while the caller keeps the store. */
+std::unique_ptr<AssetStore> ConvertArchives(const GameSource& source, const std::string& folder, const ConvertOptions& options,
                      const std::function<void(size_t files, uint64_t bytes)>& begin);
 
 /** Installs, or goes on. Throws Error with the reason; what is finished stays for the next time. */

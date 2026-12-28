@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -146,14 +147,27 @@ AssetStore::AssetStore(std::string folder, const StoreContent* pBase) : m_folder
     if (m_file < 0) {
         FailWrite(path);
     }
-    OpenLog();
-    m_savedEnd = m_end;
-    if (ftruncate(m_file, static_cast<off_t>(m_end)) != 0) {
-        FailWrite(path);
+    try {
+        // Two programs would write into each other's pieces. Where the system has no locks it goes on without.
+        if (flock(m_file, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
+            throw Error("the game is being installed there already, by another program: " + m_folder);
+        }
+        OpenLog();
+        m_savedEnd = m_end;
+        if (ftruncate(m_file, static_cast<off_t>(m_end)) != 0) {
+            FailWrite(path);
+        }
+    } catch (...) {
+        Close();
+        throw;
     }
 }
 
 AssetStore::~AssetStore() {
+    Close();
+}
+
+void AssetStore::Close() {
     if (m_pLog != nullptr) {
         std::fclose(m_pLog);
     }

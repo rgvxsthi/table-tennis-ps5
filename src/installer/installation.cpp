@@ -17,6 +17,7 @@
 #include <set>
 #include <thread>
 
+#include <fcntl.h>
 #include <unistd.h>
 
 #include "installer/class_tables.hpp"
@@ -48,6 +49,13 @@ std::string GetMoviePath(const InstallPlace& place, const GameFile& movie) {
         return place.m_game + "/" + movie.m_path;
     }
     return place.m_movies + "/" + ToLower(fs::path(movie.m_path).stem().string()) + ".mov";
+}
+
+/** Where a USB drive was there can be an empty folder. It belongs to another drive, and nothing may be written there. */
+void CheckConnected(const InstallPlace& place) {
+    if (!Exists(UnfinishedMark(place))) {
+        throw Error("the drive with " + place.m_root + " is not connected any more");
+    }
 }
 
 class Reporter {
@@ -84,8 +92,8 @@ private:
     InstallProgress m_progress{};
 };
 
-void InstallArchives(const GameSource& source, const InstallPlace& place, const InstallTools& tools, const InstallOptions& options,
-                     Reporter& reporter) {
+std::unique_ptr<AssetStore> InstallArchives(const GameSource& source, const InstallPlace& place, const InstallTools& tools,
+                                            const InstallOptions& options, Reporter& reporter) {
     uint64_t bytes = 0, doneBytes = 0;
     size_t doneFiles = 0;
     ConvertOptions convert;
@@ -95,7 +103,7 @@ void InstallArchives(const GameSource& source, const InstallPlace& place, const 
         doneBytes += size;
         reporter.Advance(++doneFiles, static_cast<double>(doneBytes) / static_cast<double>(bytes));
     };
-    ConvertArchives(source, place.m_archives, convert, [&](size_t files, uint64_t size) {
+    return ConvertArchives(source, place.m_archives, convert, [&](size_t files, uint64_t size) {
         bytes = size;
         reporter.Begin(InstallStep::kArchives, files);
     });
@@ -150,6 +158,7 @@ void CopyFile(const GameFile& file, const std::string& path, const std::atomic<b
 void InstallSounds(const GameSource& source, const InstallPlace& place, const InstallOptions& options, Reporter& reporter) {
     reporter.Begin(InstallStep::kSounds, 1);
     const GameFile& banks = *source.Find(kSoundBanks);
+    CheckConnected(place);
     CopyFile(banks, place.m_game + "/" + kSoundBanks, options.m_pStop, [&](uint64_t done) {
         reporter.Advance(0, static_cast<double>(done) / static_cast<double>(banks.m_size));
     });
@@ -171,6 +180,7 @@ void InstallMovies(const GameSource& source, const InstallPlace& place, const In
     std::atomic<size_t> count{0};
     RunParallel(movies.size(), tools.m_movieThreads, options.m_pStop, [&](size_t i) {
         const std::string path = GetMoviePath(place, *movies[i]);
+        CheckConnected(place);
         if (place.m_movies.empty()) {
             CopyFile(*movies[i], path, options.m_pStop, [](uint64_t) {});
         } else if (!Exists(path)) {
@@ -240,11 +250,63 @@ StepEnds GetCopyEnds(const GameSource& source, const InstallPlace& place) {
     return {steps[0] / all, (steps[0] + steps[1]) / all, 0.99, 0.99, 1.0};
 }
 
-std::string GetRecord() {
+std::string GetRecord(const GameSource& source, const InstallPlace& place) {
     char text[256];
-    std::snprintf(text, sizeof(text), "{\n  \"game\": \"545407DF\",\n  \"converter\": %u,\n  \"layouts\": \"%016llx\"\n}\n", kConverterVersion,
+    std::snprintf(text, sizeof(text), "{\n  \"game\": \"545407DF\",\n  \"converter\": %u,\n  \"layouts\": \"%016llx\"", kConverterVersion,
                   static_cast<unsigned long long>(kTablesDigest));
-    return text;
+    std::string record = text;
+    if (place.m_movies.empty()) {
+        for (const GameFile* const pMovie : FindMovies(source)) {
+            record += ",\n  \"" + pMovie->m_path + "\": " + std::to_string(pMovie->m_size);
+        }
+    }
+    return record + "\n}\n";
+}
+
+/** False if a movie is missing that installed.json names. Files that were copied by hand have no such list. */
+bool HasMovies(const InstallPlace& place) {
+    std::FILE* const pFile = std::fopen((place.m_root + "/installed.json").c_str(), "r");
+    bool isThere = true;
+    char line[512], path[256];
+    for (unsigned long long size; pFile != nullptr && isThere && std::fgets(line, sizeof(line), pFile) != nullptr;) {
+        if (std::sscanf(line, " \"%255[^\"]\": %llu", path, &size) == 2 && ToLower(path).compare(0, 7, "movies/") == 0) {
+            std::error_code error;
+            isThere = fs::file_size(place.m_game + "/" + path, error) == size && !error;
+        }
+    }
+    if (pFile != nullptr) {
+        std::fclose(pFile);
+    }
+    return isThere;
+}
+
+/** Puts the names in a folder on the disk. Not every system can do it, so an error does not count. */
+void SyncFolder(const std::string& folder) {
+    const int file = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (file >= 0) {
+        fsync(file);
+        close(file);
+    }
+}
+
+/** Every new name has to be on the disk before the mark goes: else a power cut could leave neither. */
+void SyncFolders(const GameSource& source, const InstallPlace& place) {
+    std::vector<std::string> files = {place.m_game + "/" + kSoundBanks};
+    for (const char* const pName : kArchives) {
+        files.push_back(place.m_archives + "/" + ToLower(pName) + ".map");
+    }
+    for (const GameFile* const pMovie : FindMovies(source)) {
+        files.push_back(GetMoviePath(place, *pMovie));
+    }
+    std::set<std::string> folders = {place.m_root};
+    for (const std::string& file : files) {
+        for (fs::path folder = fs::path(file).parent_path(); folder.string().size() > place.m_root.size(); folder = folder.parent_path()) {
+            folders.insert(folder.string());
+        }
+    }
+    for (const std::string& folder : folders) {
+        SyncFolder(folder);
+    }
 }
 
 }  // namespace
@@ -326,7 +388,7 @@ InstallState GetInstallState(const InstallPlace& place, bool hasShaders) {
     const bool hasSounds = Exists(place.m_game + "/" + kSoundBanks);
     std::error_code error;
     const uint64_t stored = fs::file_size(place.m_archives + "/store.bin", error);
-    if (Exists(UnfinishedMark(place)) || (isThere && (error || stored < end))) {
+    if (Exists(UnfinishedMark(place)) || (isThere && (error || stored < end)) || (place.m_movies.empty() && !HasMovies(place))) {
         return InstallState::kUnfinished;
     }
     if (!isCurrent) {
@@ -359,12 +421,14 @@ uint64_t GetMissingSize(const GameSource& source, const InstallPlace& place) {
     std::vector<const GameFile*> copies = FindMovies(source);
     copies.push_back(source.Find(kSoundBanks));
     for (const GameFile* const pFile : copies) {
-        size += IsCopied(*pFile, place.m_game + "/" + pFile->m_path) ? 0 : pFile->m_size;
+        const std::string path = place.m_game + "/" + pFile->m_path;
+        const uint64_t begun = fs::file_size(path + ".new", error);     // is written again in the same place
+        size += IsCopied(*pFile, path) ? 0 : pFile->m_size - (error ? 0 : std::min(begun, pFile->m_size));
     }
     return size;
 }
 
-void ConvertArchives(const GameSource& source, const std::string& folder, const ConvertOptions& options,
+std::unique_ptr<AssetStore> ConvertArchives(const GameSource& source, const std::string& folder, const ConvertOptions& options,
                      const std::function<void(size_t files, uint64_t bytes)>& begin) {
     struct Archive {
         const char*              m_pName;
@@ -383,21 +447,23 @@ void ConvertArchives(const GameSource& source, const std::string& folder, const 
         files += archives.back().m_files.size();
     }
     begin(files, bytes);
-    AssetStore store(folder);
+    auto store = std::make_unique<AssetStore>(folder);
     for (Archive& archive : archives) {
-        ConvertFiles(store, archive.m_files, options);
+        ConvertFiles(*store, archive.m_files, options);
         BuildParts parts;
-        parts.m_find = [&store](const std::string& path) { return store.Find(path); };
-        BuildArchive(store, archive.m_source, archive.m_pName, parts);
+        parts.m_find = [&store](const std::string& path) { return store->Find(path); };
+        BuildArchive(*store, archive.m_source, archive.m_pName, parts);
         archive.m_files.clear();
     }
+    return store;
 }
 
 void Install(const GameSource& source, const InstallPlace& place, const InstallTools& tools, const InstallOptions& options) {
     ReplaceFile(UnfinishedMark(place), "The game is not completely installed. It goes on at the next start.\n");
+    SyncFolder(place.m_root);
     unlink((place.m_root + "/installed.json").c_str());
     Reporter reporter(options, place.m_movies.empty() ? GetCopyEnds(source, place) : kUsualEnds);
-    InstallArchives(source, place, tools, options, reporter);
+    const std::unique_ptr<AssetStore> store = InstallArchives(source, place, tools, options, reporter);
     InstallSounds(source, place, options, reporter);
     InstallMovies(source, place, tools, options, reporter);
     if (!place.m_shaders.empty()) {
@@ -405,7 +471,8 @@ void Install(const GameSource& source, const InstallPlace& place, const InstallT
     }
     reporter.Begin(InstallStep::kFinish, 1);
     Verify(source, place);
-    ReplaceFile(place.m_root + "/installed.json", GetRecord());
+    ReplaceFile(place.m_root + "/installed.json", GetRecord(source, place));
+    SyncFolders(source, place);
     unlink(UnfinishedMark(place).c_str());
     reporter.Advance(1, 1.0);
 }

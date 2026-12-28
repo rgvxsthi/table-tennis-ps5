@@ -52,6 +52,7 @@ constexpr uint64_t kPlaceInMods = uint64_t{1} << 62;
 class AssetStore {
 public:
     /** Opens or makes the store in a folder. What another version has written, or what was not finished, is dropped.
+     *  Throws if another program has it open for writing.
      *  With `pBase` it is the store of the mods, and pieces of the game's store are not written again. */
     explicit AssetStore(std::string folder, const StoreContent* pBase = nullptr);
     ~AssetStore();
@@ -75,6 +76,7 @@ public:
 
 private:
     void OpenLog();
+    void Close();
 
     std::string m_folder;
     int m_file = -1;
