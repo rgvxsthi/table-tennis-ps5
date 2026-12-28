@@ -39,6 +39,29 @@ A converted resource file may be a quarter larger than the original, because the
 
 The conversion of a file also stops when it finds objects that no rule leads to, which happens if a rule in `rules.py` has too small a number for an array. The message names the class and the fields that lead to such objects.
 
+## Larger textures (HD textures)
+
+`hd_textures.py` makes the pack for the setting "HD textures" of the hosts with OpenGL. It enlarges the pictures of the game with a small neural network on your own computer; nothing is sent anywhere. All of it is about 2.7 GB and takes about 45 minutes on a Mac with an M processor. **A finished pack is made of the pictures of the game, which belong to their owner, so it must not be shared.** The tool and the model may be.
+
+1. Python 3.11 or later with `numpy`, `torch` and `spandrel`, best in an environment of its own: `python3 -m venv hd && hd/bin/pip install numpy torch spandrel`
+2. `hd/bin/python -m tools.assets.hd_textures --list` shows what there is to do.
+3. `hd/bin/python -m tools.assets.hd_textures` makes `converted/assets/hd/`. It says how long it still takes, can be stopped with Ctrl+C and goes on where it was. Words choose files by a part of their path, such as `characters table level/brazil flash`.
+4. Switch the setting on. Without a pack it does nothing.
+
+What is done with which texture is in the function `recipe`. After a change there the tool makes only the changed ones again. `--view FOLDER` writes the pictures before and after as `.png`; it also needs `pillow`.
+
+| Kind | What happens |
+|-|-|
+| Pictures: skin, cloth, floors, boards, tables, menus | the model, 2 or 4 times larger; the colours are then set back to those of the original |
+| Letters | resampled 4 times larger with a steeper edge, so that no letter gets another shape |
+| Normal maps, gloss masks, light maps, sweat, cube maps, volumes | stay as they are: they are numbers and not pictures |
+
+| Used | License of the program | License of the weights |
+|-|-|-|
+| [PBRify RPLKSRd V3](https://github.com/Kim2091/Kim2091-Models/releases) by Kim2091 | - | CC0 1.0 |
+| [spandrel](https://github.com/chaiNNer-org/spandrel), loads the model | MIT | - |
+| [PyTorch](https://pytorch.org) | BSD, 3 clauses | - |
+
 ## The files here
 
 | File | What it does |
@@ -54,6 +77,7 @@ The conversion of a file also stops when it finds objects that no rule leads to,
 | `check_tiles.py` | compares the order of the tiles with the original's own function |
 | `shader_library.py`, `shaders/` | the shaders |
 | `movies.py` | the movies |
+| `hd_textures.py` | larger textures, see above; read by `src/platform/opengl/gl_hd_textures.cpp` |
 | `export_tables.py` | writes the rules and the layouts as C++ tables for the installer in the program |
 | `install_game.mm` | the installer without its window, to check it |
 | `ffmpeg/build.sh` | builds the small FFmpeg with the decoders for the movies and sounds |
