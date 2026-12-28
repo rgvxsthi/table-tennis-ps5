@@ -1,10 +1,10 @@
 # Rockstar Table Tennis Decompilation
 
-**Rockstar Presents Table Tennis** (Xbox 360, 2006) as readable C++ that does what the original does. It runs natively on macOS with a Metal renderer, and on Linux with an OpenGL renderer.
+**Rockstar Presents Table Tennis** (Xbox 360, 2006) as readable C++ that does what the original does. It runs natively on macOS with a Metal renderer, and on Linux and the PlayStation 5 (homebrew) with an OpenGL renderer.
 
 The game uses RAGE, the engine that Rockstar later used for GTA IV. The work is done with Claude and an MCP server that gives it access to the original code.
 
-[Status](#status) · [Play](#build-and-play): [macOS](#macos), [Linux](#linux) · [Files](#where-the-files-go) · [Controls](#controls) · [How it works](#how-the-work-is-done) · [Repository](#what-is-in-this-repository) · [Contributing](#contributing) · [Legal](#legal)
+[Status](#status) · [Play](#build-and-play): [macOS](#macos), [Linux](#linux), [PS5](#playstation-5) · [Files](#where-the-files-go) · [Controls](#controls) · [How it works](#how-the-work-is-done) · [Repository](#what-is-in-this-repository) · [Contributing](#contributing) · [Legal](#legal)
 
 ## Status
 
@@ -61,15 +61,15 @@ What the number does not show:
 |Controller, keyboard, and touch on a screen that has it (not tried on a real one)|With all graphics effects at full resolution it is slow|
 |Any frame rate, without the 60 fps limit of the console|iPhone and iPad: shares the code, not tried on a device|
 
-### The game on Linux
+### The game on Linux and PlayStation 5
 
 |Works|Not finished|
 |-|-|
 |Menus, movies, characters, music and sound, whole matches|The effects and the page "Graphics Settings" of the Mac|
-|Controllers; nearly 60 pictures per second in matches|No keyboard and no installer: the files are converted by a command|
-|Saved games||
+|Controllers; on Linux nearly 60 pictures per second in matches|No keyboard and no installer: the files are converted by a command|
+|Saved games|PlayStation 5: 33 to 44 pictures per second in matches, drawn at 1280x720, slight glitches on the hands during fast shots|
 
-Linux was tried on x86-64 with Ubuntu 24.04 and a graphics chip of AMD. ARM is not supported yet.
+Linux was tried on x86-64 with Ubuntu 24.04 and a graphics chip of AMD. ARM is not supported yet. The PlayStation 5 was a Slim with firmware 14.23.
 
 ## Build and Play
 
@@ -131,15 +131,24 @@ sudo apt install clang-18 lld-18 llvm-18 libc++-18-dev libc++abi-18-dev cmake ni
 
 Shaders and movies need no conversion here. To keep the files elsewhere, set `TT_GAME_PATH` to the folder that has `assets`, `TT_CONVERTED_PATH` to the one that has `store.bin`, and `TT_CACHE_PATH` to the one for saved games.
 
+### PlayStation 5
+
+Only for a console that can start homebrew. In short; [docs/PS5.md](docs/PS5.md) has the details, the tools and the controls:
+
+1. Convert the archives on Linux, as above. The converted files are the same for both.
+2. Copy the files of the disc to `/data/tabletennis/game/` and the folder `converted` to `/data/tabletennis/converted/`. A folder `tabletennis` on a USB drive works too.
+3. Build the app with `sh tools/ps5/build.sh` and copy `build_ps5/PPSA99706` to `/data/homebrew/`.
+4. Register it with your homebrew loader and start it from the home screen.
+
 ### Where the files go
 
-||macOS|Linux, from the folder of the project|
-|-|-|-|
-|Files of the disc|any place; the installer asks|`gamefiles/`|
-|Check that this is there||`gamefiles/assets/assets.rpf`|
-|Converted archives|`~/Library/Application Support/TableTennis/converted/`|`converted/assets/store.bin`|
-|Saved games|`~/Library/Application Support/TableTennis/saves/`|`cache/saved/`|
-|Messages|`~/Library/Application Support/TableTennis/logs/`|the terminal|
+||macOS|Linux, from the folder of the project|PlayStation 5|
+|-|-|-|-|
+|Files of the disc|any place; the installer asks|`gamefiles/`|`/data/tabletennis/game/`|
+|Check that this is there||`gamefiles/assets/assets.rpf`|`/data/tabletennis/game/assets/assets.rpf`|
+|Converted archives|`~/Library/Application Support/TableTennis/converted/`|`converted/assets/store.bin`|`/data/tabletennis/converted/assets/store.bin`|
+|Saved games|`~/Library/Application Support/TableTennis/saves/`|`cache/saved/`|`/data/tabletennis/saved/`|
+|Messages|`~/Library/Application Support/TableTennis/logs/`|the terminal|`/data/tabletennis/log.txt`|
 
 The files of the disc look like this, and keep their names:
 
@@ -157,7 +166,7 @@ They take 3.3 GB and the converted archives 2.6 GB. Never publish either of them
 
 ## Controls
 
-A connected controller works as on the console. On macOS the keyboard stands in for one:
+A connected controller works as on the console. For the DualSense on the PlayStation 5 see [docs/PS5.md](docs/PS5.md#controls). On macOS the keyboard stands in for one:
 
 |Key|Controller|In the menus|In a match|
 |-|-|-|-|
@@ -218,9 +227,10 @@ Names come from the binary where possible. Where it has none, the name is chosen
 |`src/installer/`|Reads the disc and converts it at the first start ([how](docs/apple/INSTALLER.md))|
 |`tools/assets/`|The same as scripts, for developers, and the rules for both ([how](tools/assets/README.md))|
 |`tools/XenosRecomp/`|Translates the shaders of the console to Metal ([how](docs/apple/SHADERS.md)); for OpenGL `src/platform/opengl` goes on from there|
+|`tools/ps5/`|Builds the app for the PlayStation 5 ([how](docs/PS5.md))|
 |`tools/host/`|Placeholder files for a start without the game's files, and a test of the rounding|
 |`gamefiles/`|Empty; your own copy of the game's files goes here|
-|`docs/`|[Platforms](docs/PLATFORMS.md), [linking](docs/LINKING.md), [library code](docs/LIBRARY_CODE.md), [graphics](docs/apple/GRAPHICS.md), [shaders](docs/apple/SHADERS.md)|
+|`docs/`|[Platforms](docs/PLATFORMS.md), [PlayStation 5](docs/PS5.md), [linking](docs/LINKING.md), [library code](docs/LIBRARY_CODE.md), [graphics](docs/apple/GRAPHICS.md), [shaders](docs/apple/SHADERS.md)|
 |`CMakeLists.txt`|The build|
 |`LICENSES/`|The licence of the parts that are not CC0|
 
@@ -236,4 +246,4 @@ Related: [re3](https://github.com/GTAmodding/re3), [reVC](https://github.com/GTA
 
 This project is for educational and preservation purposes. You must own a legal copy of Rockstar Presents Table Tennis to use this software. No game assets are included in this repository.
 
-The code is under CC0, except `src/platform/apple/liberty_effects.metal` and `tools/assets/liberty_shadows.metal`, which come from LibertyRecomp and are under the [GPL version 3](LICENSES/GPL-3.0.txt). `src/platform/apple/smaa_shaders.metal` and `smaa_tables.hpp` come from SMAA and have its terms at their beginning. The reader of disc images is after xdvdfs ([MIT](LICENSES/xdvdfs-MIT.txt)). The fonts of the installer are [Squada One](LICENSES/SquadaOne-OFL.txt) and [Urbanist](LICENSES/Urbanist-OFL.txt), under the Open Font License. A program built with `tools/assets/ffmpeg/build.sh` contains parts of FFmpeg under the [LGPL version 2.1](LICENSES/FFmpeg-LGPL-2.1.txt). A program that contains the files from LibertyRecomp can only be passed on under the terms of the GPL.
+The code is under CC0, except `src/platform/apple/liberty_effects.metal` and `tools/assets/liberty_shadows.metal`, which come from LibertyRecomp and are under the [GPL version 3](LICENSES/GPL-3.0.txt). `src/platform/apple/smaa_shaders.metal` and `smaa_tables.hpp` come from SMAA and have its terms at their beginning. The reader of disc images is after xdvdfs ([MIT](LICENSES/xdvdfs-MIT.txt)). The fonts of the installer are [Squada One](LICENSES/SquadaOne-OFL.txt) and [Urbanist](LICENSES/Urbanist-OFL.txt), under the Open Font License. A program built with `tools/assets/ffmpeg/build.sh` contains parts of FFmpeg under the [LGPL version 2.1](LICENSES/FFmpeg-LGPL-2.1.txt). A program that contains the files from LibertyRecomp can only be passed on under the terms of the GPL. The same goes for an app for the PlayStation 5, because of the tools that it is built with ([docs/PS5.md](docs/PS5.md#build)).
