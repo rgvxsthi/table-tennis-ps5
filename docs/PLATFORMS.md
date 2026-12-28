@@ -68,6 +68,10 @@ The game always draws for a screen of 1280 x 720. The setting `resolution` gives
 |640 x 360, 320 x 180, 160 x 90 and smaller|steps of the depth of field, the bloom and the brightness; the mirrored court and its blur|no: the shaders blur by a number of pixels, so more of them would give another picture. All of it is soft anyway|
 |1120 x 704, 1440 x 1280, 640 x 480|shadow maps|no: they belong to the lamps, not to the screen|
 
+The settings `anti_aliasing` (FXAA, SMAA 1x) and `sharpening` change the finished court with its trails and lights, before the score, texts and menus are drawn on it (`hostScene_KeepPicture`, `gl_effects.cpp`). Movies and menus without a court are not changed.
+
+FXAA is written for this program. SMAA is by Jorge Jimenez and others; its terms are at the beginning of the file.
+
 ## Files of the game
 
 On Apple's systems the program reads only files that were converted ahead of time; nothing is converted while the game runs. The sound banks are the exception, see Sound. The program converts them itself at its first start, see [apple/INSTALLER.md](apple/INSTALLER.md); the scripts in `tools/assets` do the same for developers. Files of another converter version or with another layout of the classes are refused. The shaders are described in [apple/SHADERS.md](apple/SHADERS.md).

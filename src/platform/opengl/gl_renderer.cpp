@@ -187,6 +187,7 @@ struct State {
     uint32_t                                           m_width, m_height;    // of the targets in use, for the game
     float                                              m_scale;              // of the same
     float                                              m_pictureScale;       // of what is as large as the screen
+    const Target*                                      m_pLastColor;         // that was drawn to
     int                                                m_wantedSize, m_size; // of the setting, and what there is memory for
     bool                                               m_lacksMemory;        // for a texture of the last picture
 
@@ -363,12 +364,11 @@ void Prepare() {
     glSamplerParameteri(s_state.m_linearSampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glSamplerParameteri(s_state.m_linearSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glSamplerParameteri(s_state.m_linearSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    const GLuint cover = CompileShader(GL_VERTEX_SHADER, kCoverText, "cover");
-    s_state.m_copyColor = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kCopyColorText, "copy of a colour"));
-    s_state.m_copyDepth = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kCopyDepthText, "copy of the depth"));
-    s_state.m_show = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kShowText, "picture"));
-    s_state.m_fill = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kFillText, "clear"));
-    s_state.m_fillDepth = LinkProgram(cover, 0);
+    s_state.m_copyColor = MakeCoverProgram(kCopyColorText, "copy of a colour");
+    s_state.m_copyDepth = MakeCoverProgram(kCopyDepthText, "copy of the depth");
+    s_state.m_show = MakeCoverProgram(kShowText, "picture");
+    s_state.m_fill = MakeCoverProgram(kFillText, "clear");
+    s_state.m_fillDepth = LinkProgram(CompileShader(GL_VERTEX_SHADER, kCoverText, "cover"), 0);
     glCreateTextures(GL_TEXTURE_2D, 1, &s_state.m_gammaRamp);
     glTextureStorage2D(s_state.m_gammaRamp, 1, GL_RGBA16, 256, 1);
     if (!s_state.m_hasNewGamma) {
@@ -601,6 +601,9 @@ bool BindTargets(const Attachments& attachments) {
     limit(attachments.m_pDepthStencil);
     if (width == 0x4000) {
         return false;
+    }
+    if (attachments.m_pColors[0] != nullptr) {
+        s_state.m_pLastColor = attachments.m_pColors[0];
     }
     s_state.m_width = width;
     s_state.m_height = height;
@@ -1519,7 +1522,9 @@ void FinishClears(const Attachments& attachments) {
     std::vector<Clear>& clears = s_state.m_clears;
     const auto last = std::find_if(clears.rbegin(), clears.rend(),
                                    [&](const Clear& clear) { return HasCommonTarget(clear.m_attachments, attachments); });
+    const Target* const pLastColor = s_state.m_pLastColor;
     std::for_each(clears.begin(), last.base(), ClearNow);
+    s_state.m_pLastColor = pLastColor;
     clears.erase(clears.begin(), last.base());
 }
 
@@ -1542,7 +1547,13 @@ bool Replaces(const Clear& newer, const Clear& older) {
             newer.m_clearsDepth >= older.m_clearsDepth && newer.m_clearsStencil >= older.m_clearsStencil);
 }
 
-/** A triangle over the whole area with one of the renderer's own shaders. */
+}  // namespace
+
+GLuint MakeCoverProgram(const char* pPixelText, const char* pName) {
+    static const GLuint s_cover = CompileShader(GL_VERTEX_SHADER, kCoverText, "cover");
+    return LinkProgram(s_cover, CompileShader(GL_FRAGMENT_SHADER, pPixelText, pName));
+}
+
 void Cover(GLuint program, GLint x, GLint y, GLsizei width, GLsizei height) {
     static const uint32_t kNoStates[97] = {};
     glUseProgram(program);
@@ -1557,6 +1568,8 @@ void Cover(GLuint program, GLint x, GLint y, GLsizei width, GLsizei height) {
     glDepthRangef(0.0f, 1.0f);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
+
+namespace {
 
 // ── Checks ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1641,6 +1654,22 @@ static std::atomic<bool>& GetMotionBlurOff() {
 }
 
 bool hostScene_ReplacesMotionBlur() { return GetMotionBlurOff(); }
+
+/** The court and its effects are finished; texts and menus come after this. */
+void hostScene_KeepPicture() {
+    std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
+    if (!UseContext()) {
+        return;
+    }
+    FinishPendingDraw();
+    const Target* const pTarget = s_state.m_pLastColor;
+    if (pTarget != nullptr && pTarget->m_width == kScreenWidth && pTarget->m_height == kScreenHeight) {
+        FinishClears({{pTarget}, nullptr});
+        DrawEffects(pTarget->m_name, pTarget->m_format, ToPixels(kScreenWidth, pTarget->m_scale),
+                    ToPixels(kScreenHeight, pTarget->m_scale), pTarget->m_scale > 1.0f);
+    }
+}
 
 uint32_t hostRenderer_AddShader(const void* pContainer, size_t size) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
@@ -1757,6 +1786,9 @@ void hostRenderer_Clear(const hostDrawState& state, const hostRect& rect, uint32
     }
     if (!clearsDepth && !clearsStencil) {
         clear.m_attachments.m_pDepthStencil = nullptr;
+    }
+    if (clear.m_attachments.m_pColors[0] != nullptr) {
+        s_state.m_pLastColor = clear.m_attachments.m_pColors[0];
     }
     // The game clears each target after it has copied it and often again before the next use, and all tiles after the copy of
     // the first one, which here is the whole picture. So a clear waits until its targets are used.

@@ -79,4 +79,14 @@ GLuint         GetSampler(const uint32_t* states);
 /** Any thread. The texture itself goes with the next use of the textures. */
 void           ForgetTexture(const D3DResource* pResource);
 
+// ── Effects on the finished court: gl_effects.cpp ────────────────────────────────────────────────────────────────────
+
+/** hasEmptyEdge: the first row and column have nothing. */
+void   DrawEffects(GLuint picture, GLenum format, GLsizei width, GLsizei height, bool hasEmptyEdge);
+
+/** In gl_renderer.cpp: a program for Cover. pName: for messages. */
+GLuint MakeCoverProgram(const char* pPixelText, const char* pName);
+/** A triangle over the whole area with one of the renderer's own shaders. */
+void   Cover(GLuint program, GLint x, GLint y, GLsizei width, GLsizei height);
+
 }  // namespace opengl

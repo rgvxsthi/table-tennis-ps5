@@ -31,6 +31,8 @@ struct Setting {
 constexpr Setting kSettings[HOST_SETTING_COUNT] = {
     {"motion_blur", 2, 1},
     {"resolution", 4, 0},
+    {"anti_aliasing", 3, 0},
+    {"sharpening", 3, 0},
     {"show_speed", 2, 0},
     {"merge_draws", 4, 1},
     {"fast_clears", 3, 0},
