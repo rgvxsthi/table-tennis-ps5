@@ -175,7 +175,7 @@ struct State {
     std::map<TargetKey, Target>                        m_targets;
     std::map<Attachments, GLuint>                      m_framebuffers;
     uint32_t                                           m_tiledWidth, m_tiledHeight;
-    std::vector<Clear>                                 m_tileClears;
+    std::vector<Clear>                                 m_clears;         // that nothing has needed yet, in their order
     uint32_t                                           m_width, m_height;    // of the targets in use
 
     Upload                                             m_vertexConstants, m_pixelConstants;
@@ -183,12 +183,13 @@ struct State {
     PendingDraw                                        m_pending;
 
     GLuint                                             m_vertexArray, m_copyFramebuffer;
-    GLuint                                             m_copyColor, m_copyDepth, m_show;    // programs
+    GLuint                                             m_copyColor, m_copyDepth, m_show, m_fill, m_fillDepth;   // programs
     GLuint                                             m_gammaRamp, m_linearSampler;
     uint16_t                                           m_gamma[256][4];
     bool                                               m_hasNewGamma;
 
     bool                                               m_mergesDraws;    // HOST_SETTING_MERGE_DRAWS, for this picture
+    bool                                               m_clearsFast;     // HOST_SETTING_FAST_CLEARS, the same
     std::atomic<uint32_t>                              m_pictureCount;
     uint32_t                                           m_drawCount, m_skippedCount, m_mergedCount;
     int64_t                                            m_drawTicks, m_showTicks;    // since the last line in the log
@@ -244,6 +245,12 @@ layout(location = 0) out vec4 o_Color;
 void main() {
     o_Color = vec4(texelFetch(s_Source, clamp(ivec2(gl_FragCoord.xy) + u_Offset, ivec2(0), textureSize(s_Source, 0) - 1), 0).x);
 }
+)";
+
+const char kFillText[] = R"(#version 450 core
+layout(location = 0) uniform vec4 u_Color;
+layout(location = 0) out vec4 o_Color;
+void main() { o_Color = u_Color; }
 )";
 
 /** The brightness curves of the console's screen: 256 values for each colour. */
@@ -321,6 +328,7 @@ bool MergesDraws() {
 void Prepare() {
     s_state.m_isReady = true;
     s_state.m_mergesDraws = MergesDraws();
+    s_state.m_clearsFast = IsSwitchedOn(HOST_SETTING_FAST_CLEARS);
     std::fprintf(stderr, "[opengl] %s, %s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
                  reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     glDebugMessageCallback(OnMessage, nullptr);
@@ -339,6 +347,8 @@ void Prepare() {
     s_state.m_copyColor = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kCopyColorText, "copy of a colour"));
     s_state.m_copyDepth = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kCopyDepthText, "copy of the depth"));
     s_state.m_show = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kShowText, "picture"));
+    s_state.m_fill = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kFillText, "clear"));
+    s_state.m_fillDepth = LinkProgram(cover, 0);
     glCreateTextures(GL_TEXTURE_2D, 1, &s_state.m_gammaRamp);
     glTextureStorage2D(s_state.m_gammaRamp, 1, GL_RGBA16, 256, 1);
     if (!s_state.m_hasNewGamma) {
@@ -1033,15 +1043,15 @@ void KeepState(const hostDrawState& state, const Attachments& attachments) {
     last.m_elements.assign(state.m_pVertexElements, state.m_pVertexElements + state.m_vertexElementCount);
 }
 
-void FinishTileClears();
+void FinishClears(const Attachments& attachments);
 void FinishPendingDraw();
 
 /** Sets everything but the vertices of hostRenderer_DrawVertices. False if nothing can be drawn. */
 bool PrepareToDraw(const hostDrawState& state, bool hasOwnVertices) {
     const auto get = [&state](uint32_t renderState) { return state.m_pRenderStates[renderState / 4]; };
     ++s_state.m_drawCount;
-    FinishTileClears();
     const Attachments attachments = GetAttachments(state);
+    FinishClears(attachments);
     const Program& program = GetProgram(state.m_vertexShader, state.m_pixelShader);
     if (program.m_name == 0 || !BindTargets(attachments)) {
         ++s_state.m_skippedCount;
@@ -1362,12 +1372,44 @@ void FinishPendingDraw() {
 
 // ── Copies and clears ────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** glClearBuffer takes the PS5's library two calls for colour and depth, and small targets its processor. So this draws. */
+void ClearWithTriangle(const Clear& clear) {
+    glViewport(0, 0, static_cast<GLsizei>(s_state.m_width), static_cast<GLsizei>(s_state.m_height));
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_CLIP_DISTANCE0);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glUseProgram(clear.m_colorMask != 0 ? s_state.m_fill : s_state.m_fillDepth);
+    glProgramUniform4fv(s_state.m_fill, 0, 1, clear.m_color);
+    SetColorMask(0, clear.m_colorMask);
+    for (GLint i = 1; i < 4; ++i) {
+        SetColorMask(static_cast<GLuint>(i), clear.m_colorMask);
+        if (clear.m_attachments.m_pColors[i] != nullptr) {
+            glClearBufferfv(GL_COLOR, i, clear.m_color);
+        }
+        SetColorMask(static_cast<GLuint>(i), 0);
+    }
+    Enable(GL_DEPTH_TEST, clear.m_clearsDepth);
+    glDepthFunc(GL_ALWAYS);
+    glDepthMask(GL_TRUE);
+    glDepthRangef(clear.m_depth, clear.m_depth);
+    Enable(GL_STENCIL_TEST, clear.m_clearsStencil);
+    glStencilFunc(GL_ALWAYS, static_cast<GLint>(clear.m_stencil & 0xFF), 0xFF);
+    glStencilOp(GL_REPLACE, GL_REPLACE, GL_REPLACE);
+    glStencilMask(0xFF);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
 void ClearNow(const Clear& clear) {
     if (!BindTargets(clear.m_attachments)) {
         return;
     }
     const hostRect& rect = clear.m_rect;
     glScissor(rect.m_left, rect.m_top, rect.m_right - rect.m_left, rect.m_bottom - rect.m_top);
+    if (s_state.m_clearsFast) {
+        ClearWithTriangle(clear);
+        return;
+    }
     for (GLint i = 0; clear.m_colorMask != 0 && i < 4; ++i) {
         if (clear.m_attachments.m_pColors[i] != nullptr) {
             SetColorMask(static_cast<GLuint>(i), clear.m_colorMask);
@@ -1389,10 +1431,41 @@ void ClearNow(const Clear& clear) {
     }
 }
 
-void FinishTileClears() {
-    for (const Clear& clear : std::exchange(s_state.m_tileClears, {})) {
-        ClearNow(clear);
+bool HasCommonTarget(const Attachments& a, const Attachments& b) {
+    for (const Target* const pColor : a.m_pColors) {
+        if (pColor != nullptr && std::find(b.m_pColors, b.m_pColors + 4, pColor) != b.m_pColors + 4) {
+            return true;
+        }
     }
+    return a.m_pDepthStencil != nullptr && a.m_pDepthStencil == b.m_pDepthStencil;
+}
+
+/** Before the targets are used. */
+void FinishClears(const Attachments& attachments) {
+    std::vector<Clear>& clears = s_state.m_clears;
+    const auto last = std::find_if(clears.rbegin(), clears.rend(),
+                                   [&](const Clear& clear) { return HasCommonTarget(clear.m_attachments, attachments); });
+    std::for_each(clears.begin(), last.base(), ClearNow);
+    clears.erase(clears.begin(), last.base());
+}
+
+/** Nothing of the older one is left after the newer one. */
+bool Replaces(const Clear& newer, const Clear& older) {
+    const auto covers = [&](const Target* pTarget) {
+        return newer.m_rect.m_left <= std::max(older.m_rect.m_left, 0) && newer.m_rect.m_top <= std::max(older.m_rect.m_top, 0) &&
+               newer.m_rect.m_right >= std::min(older.m_rect.m_right, static_cast<int32_t>(pTarget->m_width)) &&
+               newer.m_rect.m_bottom >= std::min(older.m_rect.m_bottom, static_cast<int32_t>(pTarget->m_height));
+    };
+    for (int i = 0; i < 4; ++i) {
+        const Target* const pColor = older.m_attachments.m_pColors[i];
+        if (pColor != nullptr && (pColor != newer.m_attachments.m_pColors[i] || newer.m_colorMask != 0xF || !covers(pColor))) {
+            return false;
+        }
+    }
+    const Target* const pDepthStencil = older.m_attachments.m_pDepthStencil;
+    return pDepthStencil == nullptr ||
+           (pDepthStencil == newer.m_attachments.m_pDepthStencil && covers(pDepthStencil) &&
+            newer.m_clearsDepth >= older.m_clearsDepth && newer.m_clearsStencil >= older.m_clearsStencil);
 }
 
 /** A triangle over the whole area with one of the renderer's own shaders. */
@@ -1577,9 +1650,6 @@ void hostRenderer_Clear(const hostDrawState& state, const hostRect& rect, uint32
         return;
     }
     FinishPendingDraw();
-    if (rect.m_top <= 0) {
-        FinishTileClears();    // the first tile, or everything
-    }
     Clear clear = {GetAttachments(state), rect, colorMask, clearsDepth, clearsStencil,
                    {pColor[0], pColor[1], pColor[2], pColor[3]}, depth, stencil};
     if (colorMask == 0) {
@@ -1588,12 +1658,16 @@ void hostRenderer_Clear(const hostDrawState& state, const hostRect& rect, uint32
     if (!clearsDepth && !clearsStencil) {
         clear.m_attachments.m_pDepthStencil = nullptr;
     }
-    // All tiles are drawn at once. The clear of one of them must not come before the copy of the whole picture.
-    if (s_state.m_tiledWidth != 0 &&
-        (rect.m_top > 0 || rect.m_bottom < static_cast<int32_t>(s_state.m_tiledHeight))) {
-        s_state.m_tileClears.push_back(clear);
-    } else {
-        ClearNow(clear);
+    // The game clears each target after it has copied it and often again before the next use, and all tiles after the copy of
+    // the first one, which here is the whole picture. So a clear waits until its targets are used.
+    std::vector<Clear>& clears = s_state.m_clears;
+    clears.erase(std::remove_if(clears.begin(), clears.end(), [&](const Clear& older) { return Replaces(clear, older); }),
+                 clears.end());
+    clears.push_back(clear);
+    const bool isTile = s_state.m_tiledWidth != 0 &&
+                        (rect.m_top > 0 || rect.m_bottom < static_cast<int32_t>(s_state.m_tiledHeight));
+    if (!s_state.m_clearsFast && !isTile) {
+        FinishClears(clear.m_attachments);
     }
 }
 
@@ -1618,7 +1692,9 @@ void hostRenderer_Resolve(const hostDrawState& state, uint32_t source, const hos
     if (isTile && pRect->m_top > 0) {
         return;
     }
-    FinishTileClears();
+    Attachments used{};
+    (isDepth ? used.m_pDepthStencil : used.m_pColors[0]) = pTarget;
+    FinishClears(used);
     const int32_t width = static_cast<int32_t>(std::max(pTexture->m_width >> level, 1u));
     const int32_t height = static_cast<int32_t>(std::max(pTexture->m_height >> level, 1u));
     hostRect rect = {0, 0, static_cast<int32_t>(pTarget->m_width), static_cast<int32_t>(pTarget->m_height)};
@@ -1715,6 +1791,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
     s_state.m_skippedCount = 0;
     s_state.m_mergedCount = 0;
     s_state.m_mergesDraws = MergesDraws();
+    s_state.m_clearsFast = IsSwitchedOn(HOST_SETTING_FAST_CLEARS);
     s_state.m_uploaded = 0;
     ShowPicture();
 }
