@@ -22,6 +22,10 @@
 extern "C" {
 #endif
 
+/** Some systems keep the ports below 1024 for themselves. There the game gets the port that is so much higher, and what is
+ * sent to such a port in the local network goes to both. */
+enum { CONSOLE_NETWORK_FIRST_FREE_PORT = 1024, CONSOLE_NETWORK_HIGH_PORTS = 30000 };
+
 /** The port that the game has asked for, in host order, even if it got another one. */
 void ConsoleNetwork_OnBind(int socket, uint16_t port);
 void ConsoleNetwork_OnClose(int socket);

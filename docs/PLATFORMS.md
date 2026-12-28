@@ -36,7 +36,7 @@ The code of the game is written for the Xbox 360 and stays as the original has i
 |`host_input.h`|controllers, keyboard|GameController, CoreHaptics|the same and controls on the screen|SDL2|
 |`host_files.h`|folders for the disc, the cache and saved data|yes|same code, not tested|yes|
 |`host_assets.h`|converted archives|yes|same code, not tested|no|
-|`host_http.h`|requests to the online service, see [ONLINE.md](ONLINE.md)|NSURLSession|same code, not tested|libcurl, not tested|
+|`host_http.h`|requests to the online service, see [ONLINE.md](ONLINE.md)|NSURLSession|same code, not tested|libcurl; plain sockets without https on the PlayStation 5|
 |`host_screens.h`|the sign-in screen, an invitation, a page in the browser|AppKit|UIKit, not tested|no sign-in screen: a file, see [ONLINE.md](ONLINE.md)|
 |`host_microphone.h`|the microphone for voice chat|AudioQueue|same code, not tested|SDL2, not tested|
 |`host_achievements.h`|achievements outside the game|Game Center, see [ACHIEVEMENTS.md](ACHIEVEMENTS.md)|same code, not tested|only stored|

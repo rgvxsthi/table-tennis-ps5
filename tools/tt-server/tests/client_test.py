@@ -331,6 +331,12 @@ class ClientTest(unittest.TestCase):
         self.anna.do("join")
         self.assertEqual(self.ben.do("search", 1, 1)["sessions"], [])
 
+        # Where the port is not allowed the game has another, and the packets still get there.
+        self.anna.do("bind", PORT)
+        self.ben.do("bind", PORT)
+        self.ben.call("send", LOCALHOST, PORT, "hello")
+        self.assertEqual(self.anna.call("receive")["text"], "hello")
+
     def start_with_file(self, name, *lines):
         folder = self.folder / name
         (folder / "saved").mkdir(parents=True)

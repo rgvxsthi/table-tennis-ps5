@@ -1002,7 +1002,6 @@ if(APPLE)
 elseif(TT_PS5)
     list(APPEND SOURCES
         src/platform/desktop/host_achievements.c
-        src/platform/desktop/host_http.c
         src/platform/desktop/host_movies.cpp
         src/platform/ps5/app_files.cpp
         src/platform/ps5/host_folders.c
@@ -1010,6 +1009,7 @@ elseif(TT_PS5)
         src/platform/ps5/host_crash.c
         src/platform/ps5/host_exit.c
         src/platform/ps5/host_files.c
+        src/platform/ps5/host_http.c
         src/platform/ps5/host_input.cpp
         src/platform/ps5/host_installer.cpp
         src/platform/ps5/host_pad.cpp
@@ -1029,12 +1029,18 @@ elseif(TT_PS5)
         ${TT_INSTALLER_SOURCES}
     )
 else()
+    option(TT_PLAIN_HTTP "Requests to the online service as on the PlayStation 5, without libcurl, for checks" OFF)
+    set(TT_HTTP src/platform/desktop/host_http.c)
+    if(TT_PLAIN_HTTP)
+        set(TT_HTTP src/platform/ps5/host_http.c)
+        set_source_files_properties(${TT_HTTP} PROPERTIES COMPILE_DEFINITIONS TT_PLAIN_HTTP=1)
+    endif()
     list(APPEND SOURCES
         src/platform/desktop/host_achievements.c
         src/platform/desktop/app_files.cpp
         src/platform/desktop/host_audio_sdl.c
         src/platform/desktop/host_files.c
-        src/platform/desktop/host_http.c
+        ${TT_HTTP}
         src/platform/desktop/host_input_sdl.cpp
         src/platform/desktop/host_installer.cpp
         src/platform/desktop/host_microphone_sdl.c
@@ -1341,14 +1347,21 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/tools/tests/CMakeLists.txt)
 endif()
 
 # A console without a game, for tools/tt-server/tests/client_test.py. The linker takes only what src/xam needs of the game.
-if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     add_library(tt_game_objects STATIC EXCLUDE_FROM_ALL $<TARGET_OBJECTS:${PROJECT_NAME}>)
     set_target_properties(tt_game_objects PROPERTIES LINKER_LANGUAGE CXX)
     add_executable(client_console EXCLUDE_FROM_ALL tools/tt-server/tests/client_console.cpp)
     target_include_directories(client_console PRIVATE tools/tt-server/third_party)
     get_target_property(TT_GAME_LIBRARIES ${PROJECT_NAME} LINK_LIBRARIES)
-    target_link_libraries(client_console PRIVATE tt_game_objects ${TT_GAME_LIBRARIES} "-Wl,-e,_RunConsole")
+    if(APPLE)
+        target_link_libraries(client_console PRIVATE tt_game_objects ${TT_GAME_LIBRARIES} "-Wl,-e,_RunConsole")
+    else()      # the start of the C library calls main; the two libraries of the game need each other
+        target_link_libraries(client_console PRIVATE -Wl,--start-group tt_game_objects ${TT_GAME_LIBRARIES} -Wl,--end-group
+            "-Wl,--wrap=main,--defsym=__wrap_main=RunConsole")
+    endif()
+endif()
 
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # The installer without a window.
     add_executable(install_game EXCLUDE_FROM_ALL tools/assets/install_game.mm ${TT_INSTALLER_SOURCES}
         src/platform/apple/device_shaders.mm src/platform/apple/host_files.mm src/platform/apple/install_setup.mm

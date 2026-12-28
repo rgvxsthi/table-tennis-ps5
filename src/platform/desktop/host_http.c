@@ -6,7 +6,7 @@
  */
 #include "platform/platform.h"
 
-#if TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5
+#if TT_PLATFORM_DESKTOP
 
 #include "platform/host_http.h"
 

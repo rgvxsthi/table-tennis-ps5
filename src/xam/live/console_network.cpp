@@ -27,6 +27,8 @@
 #include <unistd.h>
 #include <vector>
 
+#include "platform/host_socket.h"
+
 namespace xlive::network {
 namespace {
 
@@ -46,6 +48,8 @@ constexpr size_t kSessionOffset = 20, kProbeOffset = 28;
 /** In the local network. The number of the machine is behind it. */
 constexpr uint8_t kLinkMagic[3] = {'T', 'T', 'L'};
 constexpr size_t kLinkHeaderSize = sizeof(kLinkMagic) + 1 + sizeof(Machine);
+
+constexpr uint16_t kFirstFreePort = CONSOLE_NETWORK_FIRST_FREE_PORT, kHighPorts = CONSOLE_NETWORK_HIGH_PORTS;
 
 /** The server gives out 240.0.0.0 to 255.255.255.254, which no network uses. */
 bool IsRelayed(uint32_t ip) { return ntohl(ip) >> 28 == 0xF && ip != INADDR_BROADCAST; }
@@ -103,6 +107,8 @@ Known& FindKnownLocked(uint32_t ip) {
 int ConnectRelay(const RelayAccess& access) {
     addrinfo hints = {};
     hints.ai_socktype = SOCK_DGRAM;
+    in_addr number;
+    hints.ai_flags = inet_pton(AF_INET, access.m_host.c_str(), &number) == 1 ? AI_NUMERICHOST : 0;
     addrinfo* list = nullptr;
     const std::string port = std::to_string(access.m_port);
     if (getaddrinfo(access.m_host.c_str(), port.c_str(), &hints, &list) != 0) {
@@ -118,7 +124,7 @@ int ConnectRelay(const RelayAccess& access) {
     }
     freeaddrinfo(list);
     if (result >= 0) {
-        fcntl(result, F_SETFL, fcntl(result, F_GETFL) | O_NONBLOCK);
+        hostSocket_SetNonBlocking(result, 1);
         fcntl(result, F_SETFD, FD_CLOEXEC);
     }
     return result;
@@ -236,7 +242,11 @@ void RunRelay() {
         const int socket = state.m_socket;
         lock.unlock();
         pollfd wait = {socket, POLLIN, 0};
-        if (poll(&wait, 1, 100) > 0) {
+        const int readyCount = poll(&wait, 1, 100);
+        if (readyCount < 0) {
+            std::this_thread::sleep_for(2ms);       // a system that refuses this: look again and again
+        }
+        if (readyCount != 0) {
             uint8_t packet[kMostPacket];
             ssize_t size;
             while ((size = recv(socket, packet, sizeof(packet), MSG_DONTWAIT)) > 0) {
@@ -267,6 +277,11 @@ int SendLink(int socket, uint8_t type, const void* pData, size_t size, int flags
     }
     std::memcpy(packet + kLinkHeaderSize, pData, size);
     const ssize_t sent = sendto(socket, packet, kLinkHeaderSize + size, flags, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+    if (const uint16_t port = ntohs(to.sin_port); port < kFirstFreePort) {
+        sockaddr_in high = to;              // the other game has only one of the two
+        high.sin_port = htons(port + kHighPorts);
+        sendto(socket, packet, kLinkHeaderSize + size, flags, reinterpret_cast<const sockaddr*>(&high), sizeof(high));
+    }
     return sent < 0 ? -1 : static_cast<int>(size);
 }
 
@@ -454,6 +469,10 @@ int ConsoleNetwork_Receive(int socket, void* data, int32_t size, int32_t flags, 
         const ssize_t received = recvfrom(socket, packet, sizeof(packet), flags, reinterpret_cast<sockaddr*>(from), &length);
         if (received < 0) {
             return -1;
+        }
+        const uint16_t port = ntohs(from->sin_port);
+        if (port >= kHighPorts && port < kHighPorts + kFirstFreePort) {
+            from->sin_port = htons(port - kHighPorts);          // the one that the other game has asked for
         }
         if (static_cast<size_t>(received) < kLinkHeaderSize || std::memcmp(packet, kLinkMagic, sizeof(kLinkMagic)) != 0 ||
             IsRelayed(from->sin_addr.s_addr)) {     // nobody but the relay may speak for these
