@@ -19,6 +19,8 @@ namespace opengl {
 
 namespace {
 
+constexpr int kConstantCount = 256;
+
 /** What stands in shader_common.h of XenosRecomp, as far as the game's shaders use it. */
 const char kCommonText[] = R"(#version 450 core
 #define FLT_MAX 3.402823466e+38
@@ -76,7 +78,7 @@ vec3 cubeDir(vec3 place) {
 }
 )";
 
-const char kVertexText[] = R"(layout(std140, binding = 0) uniform VertexConstants { vec4 g_VertexConstants[256]; };
+const char kVertexText[] = R"(layout(std140, binding = 0) uniform VertexConstants { vec4 g_VertexConstants[CONSTANT_COUNT]; };
 #define g_Constants g_VertexConstants
 out gl_PerVertex { vec4 gl_Position; float gl_ClipDistance[1]; };
 invariant gl_Position;
@@ -101,7 +103,7 @@ std::string GetIndexedText(const std::string& number) {
 )";
 }
 
-const char kPixelText[] = R"(layout(std140, binding = 1) uniform PixelConstants { vec4 g_PixelConstants[256]; };
+const char kPixelText[] = R"(layout(std140, binding = 1) uniform PixelConstants { vec4 g_PixelConstants[CONSTANT_COUNT]; };
 #define g_Constants g_PixelConstants
 #define SAMPLE(SOURCE, PLACE) texture(SOURCE, PLACE)
 )";
@@ -201,6 +203,7 @@ public:
         Split(text.substr(body));
         Statement();
         std::string head = kCommonText;
+        head += "#define CONSTANT_COUNT " + std::to_string(m_constantCount) + "\n";
         head += m_isPixelShader ? kPixelText : kVertexText;
         uint32_t indexedVertices = 0;
         for (uint32_t i = 0; i < 8; ++i) {
@@ -217,7 +220,7 @@ public:
             samplers.push_back({static_cast<uint8_t>(slot), kind == "2D"   ? SamplerKind::k2D
                                                             : kind == "3D" ? SamplerKind::k3D : SamplerKind::kCube});
         }
-        return {head + "void main()\n" + m_out, samplers, indexedVertices, m_inputs};
+        return {head + "void main()\n" + m_out, samplers, indexedVertices, m_inputs, m_constantCount};
     }
 
 private:
@@ -460,6 +463,7 @@ private:
             return {name, 'f', name == "clipDistance" ? 1 : 4};
         }
         if (const auto found = m_constants.find(name); found != m_constants.end()) {
+            UseConstants(found->second.m_first + std::max(found->second.m_count, 1));
             return found->second.m_count == 0 ? Value{"g_Constants[" + std::to_string(found->second.m_first) + "]", 'f', 4}
                                               : ReadConstant(found->second);
         }
@@ -488,12 +492,17 @@ private:
         return found->second;
     }
 
+    void UseConstants(int count) {
+        m_constantCount = std::max(m_constantCount, static_cast<uint32_t>(std::min(count, kConstantCount)));
+    }
+
     Value ReadConstant(const ConstantName& constant) {
         Expect("(");
         const Value index = Convert(Expression(), 'i', 1);
         Expect(")");
         const std::string first = std::to_string(constant.m_first);
         if (index.m_text.find_first_not_of("0123456789") == std::string::npos) {
+            UseConstants(constant.m_first + std::atoi(index.m_text.c_str()) + 1);
             return {"g_Constants[" + first + " + " + index.m_text + "]", 'f', 4};
         }
         return {"constantAt(" + first + ", " + index.m_text + ", " + std::to_string(constant.m_count) + ")", 'f', 4};
@@ -565,6 +574,8 @@ private:
         }
         if (name == "XENOS_RAW_CONST") {
             need(1);
+            const bool isNumber = arguments[0].m_text.find_first_not_of("0123456789") == std::string::npos;
+            UseConstants(isNumber ? std::atoi(arguments[0].m_text.c_str()) + 1 : kConstantCount);
             return {"g_Constants[" + arguments[0].m_text + "]", 'f', 4};
         }
         char base;
@@ -747,6 +758,7 @@ private:
     std::map<std::string, std::pair<char, int>>  m_variables;
     std::set<std::pair<int, std::string>>        m_samplers;      // slot and kind
     std::vector<uint8_t>                         m_inputs;
+    uint32_t                                     m_constantCount = 1;
     std::vector<Token>                           m_tokens;
     size_t                                       m_at = 0;
     std::string                                  m_declarations, m_start, m_out;

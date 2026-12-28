@@ -16,6 +16,7 @@ typedef enum hostSetting {
     HOST_SETTING_SHOW_SPEED,        /* pictures per second in a corner: 0 off, 1 on */
     HOST_SETTING_MERGE_DRAWS,       /* not in the menu. Calls with the same state become one: 0 off, 1 on, 2 in turns, 3 always */
     HOST_SETTING_FAST_CLEARS,       /* not in the menu. Clears wait and are drawn: 0 off, 1 on, 2 in turns */
+    HOST_SETTING_FEW_CONSTANTS,     /* not in the menu. Only those that the shader reads: 0 off, 1 on, 2 in turns */
     HOST_SETTING_COUNT
 } hostSetting;
 

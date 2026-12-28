@@ -33,6 +33,7 @@ constexpr Setting kSettings[HOST_SETTING_COUNT] = {
     {"show_speed", 2, 0},
     {"merge_draws", 4, 1},
     {"fast_clears", 3, 0},
+    {"few_constants", 3, 1},
 };
 
 std::atomic<int> s_values[HOST_SETTING_COUNT];

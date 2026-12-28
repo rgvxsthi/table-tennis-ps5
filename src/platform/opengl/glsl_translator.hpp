@@ -50,6 +50,7 @@ struct GlslShader {
     std::vector<Sampler> m_samplers;
     uint32_t             m_indexedVertices;             // that it reads: a bit for each usage index
     std::vector<uint8_t> m_inputs;      // of a vertex shader: by location, the number in USAGE_LOCATIONS of XenosRecomp
+    uint32_t             m_constantCount;               // it reads none behind these; the console has 256
 };
 
 /** Throws std::runtime_error if the shader has something that is not known. */

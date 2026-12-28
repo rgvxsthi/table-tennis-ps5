@@ -44,7 +44,6 @@ namespace {
 
 constexpr size_t kBlockSize = 32 << 20;
 constexpr size_t kAlignment = 256;          // no driver asks for more
-constexpr size_t kConstantsSize = 256 * sizeof(float[4]);
 constexpr uint32_t kStreamCount = 16;
 
 /** Memory that the graphics chip reads while the game goes on writing behind it. */
@@ -78,6 +77,7 @@ struct Program {
     GLuint                           m_name;        // 0: it does not work
     const GlslShader*                m_pVertex;
     std::vector<GlslShader::Sampler> m_samplers;    // of both shaders
+    uint32_t                         m_pixelConstantCount;
 };
 
 struct Target {
@@ -114,6 +114,12 @@ struct StripList {
     uint32_t             m_lowest, m_highest;       // of its indices
     GLuint               m_buffer;      // with m_list; 0: the game changes them all the time
     uint32_t             m_changes;
+};
+
+struct Constants {
+    Upload m_upload;
+    size_t m_size;
+    bool   m_isOld;     // the game has sent others
 };
 
 /** What the last drawing call has set. */
@@ -178,7 +184,7 @@ struct State {
     std::vector<Clear>                                 m_clears;         // that nothing has needed yet, in their order
     uint32_t                                           m_width, m_height;    // of the targets in use
 
-    Upload                                             m_vertexConstants, m_pixelConstants;
+    Constants                                          m_vertexConstants, m_pixelConstants;     // of the last call
     LastDraw                                           m_last;
     PendingDraw                                        m_pending;
 
@@ -190,6 +196,7 @@ struct State {
 
     bool                                               m_mergesDraws;    // HOST_SETTING_MERGE_DRAWS, for this picture
     bool                                               m_clearsFast;     // HOST_SETTING_FAST_CLEARS, the same
+    bool                                               m_hasFewConstants;    // HOST_SETTING_FEW_CONSTANTS, the same
     std::atomic<uint32_t>                              m_pictureCount;
     uint32_t                                           m_drawCount, m_skippedCount, m_mergedCount;
     int64_t                                            m_drawTicks, m_showTicks;    // since the last line in the log
@@ -329,6 +336,7 @@ void Prepare() {
     s_state.m_isReady = true;
     s_state.m_mergesDraws = MergesDraws();
     s_state.m_clearsFast = IsSwitchedOn(HOST_SETTING_FAST_CLEARS);
+    s_state.m_hasFewConstants = IsSwitchedOn(HOST_SETTING_FEW_CONSTANTS);
     std::fprintf(stderr, "[opengl] %s, %s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
                  reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     glDebugMessageCallback(OnMessage, nullptr);
@@ -608,6 +616,7 @@ const Program& GetProgram(uint32_t vertexShader, uint32_t pixelShader) {
     program.m_samplers = pVertex->m_glsl.m_samplers;
     if (pPixel != nullptr) {
         program.m_samplers.insert(program.m_samplers.end(), pPixel->m_glsl.m_samplers.begin(), pPixel->m_glsl.m_samplers.end());
+        program.m_pixelConstantCount = pPixel->m_glsl.m_constantCount;
     }
     return program;
 }
@@ -992,12 +1001,8 @@ void SetAlphaTest(const uint32_t* pRenderStates, SharedConstants& constants) {
 
 /** Before each drawing call: also one that draws nothing has new constants, and the game sends them only once. */
 void ForgetOldConstants(const hostDrawState& state) {
-    if (state.m_hasNewVertexConstants) {
-        s_state.m_vertexConstants = {};
-    }
-    if (state.m_hasNewPixelConstants) {
-        s_state.m_pixelConstants = {};
-    }
+    s_state.m_vertexConstants.m_isOld |= state.m_hasNewVertexConstants;
+    s_state.m_pixelConstants.m_isOld |= state.m_hasNewPixelConstants;
 }
 
 /**
@@ -1007,7 +1012,7 @@ void ForgetOldConstants(const hostDrawState& state) {
  */
 bool NeedsSameState(const hostDrawState& state) {
     const LastDraw& last = s_state.m_last;
-    if (!s_state.m_mergesDraws || s_state.m_vertexConstants.m_buffer == 0 || s_state.m_pixelConstants.m_buffer == 0 ||
+    if (!s_state.m_mergesDraws || s_state.m_vertexConstants.m_isOld || s_state.m_pixelConstants.m_isOld ||
         state.m_vertexShader != last.m_vertexShader ||
         state.m_pixelShader != last.m_pixelShader || state.m_booleans != last.m_booleans ||
         state.m_vertexElementCount != last.m_elements.size() ||
@@ -1089,14 +1094,20 @@ bool PrepareToDraw(const hostDrawState& state, bool hasOwnVertices) {
     const auto bind = [](GLuint binding, const Upload& upload, size_t size) {
         glBindBufferRange(GL_UNIFORM_BUFFER, binding, upload.m_buffer, upload.m_offset, static_cast<GLsizeiptr>(size));
     };
-    if (s_state.m_vertexConstants.m_buffer == 0) {
-        s_state.m_vertexConstants = UploadBytes(state.m_pVertexConstants, kConstantsSize);
-    }
-    if (s_state.m_pixelConstants.m_buffer == 0) {
-        s_state.m_pixelConstants = UploadBytes(state.m_pPixelConstants, kConstantsSize);
-    }
-    bind(kVertexConstantsBinding, s_state.m_vertexConstants, kConstantsSize);
-    bind(kPixelConstantsBinding, s_state.m_pixelConstants, kConstantsSize);
+    // Only as many as the shader reads: before each call the PS5's library goes through all bytes that are bound.
+    const auto bindConstants = [&bind](GLuint binding, Constants& kept, const void* pConstants, uint32_t count) {
+        const size_t size = (s_state.m_hasFewConstants ? count : 256) * sizeof(float[4]);
+        if (kept.m_isOld || kept.m_size < size) {
+            kept = {size != 0 ? UploadBytes(pConstants, size) : Upload{}, size, false};
+        }
+        if (size != 0) {    // 0: no pixel shader
+            bind(binding, kept.m_upload, size);
+        }
+    };
+    bindConstants(kVertexConstantsBinding, s_state.m_vertexConstants, state.m_pVertexConstants,
+                  program.m_pVertex->m_constantCount);
+    bindConstants(kPixelConstantsBinding, s_state.m_pixelConstants, state.m_pPixelConstants,
+                  program.m_pixelConstantCount);
     bind(kSharedConstantsBinding, UploadBytes(&constants, sizeof(constants)), sizeof(constants));
     KeepState(state, attachments);
     return true;
@@ -1792,6 +1803,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
     s_state.m_mergedCount = 0;
     s_state.m_mergesDraws = MergesDraws();
     s_state.m_clearsFast = IsSwitchedOn(HOST_SETTING_FAST_CLEARS);
+    s_state.m_hasFewConstants = IsSwitchedOn(HOST_SETTING_FEW_CONSTANTS);
     s_state.m_uploaded = 0;
     ShowPicture();
 }
