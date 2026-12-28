@@ -982,8 +982,8 @@ void SetAlphaTest(const uint32_t* pRenderStates, SharedConstants& constants) {
 
 /**
  * Whether PrepareToDraw would set everything as it is, but for the vertices. So the calls differ in nothing that the shaders
- * read. Clears and resolves finish the calls that wait. After a fence the vertices are copied anew; the calls that wait keep the
- * copies from before.
+ * read. Clears and resolves finish the calls that wait. After a fence, or when the game says that it has written to them,
+ * vertices are copied anew; the calls that wait keep the copies from before.
  */
 bool NeedsSameState(const hostDrawState& state) {
     const LastDraw& last = s_state.m_last;
@@ -1743,6 +1743,14 @@ void hostRenderer_ForgetTexture(const D3DResource* pTexture) {
 
 uint32_t hostRenderer_GetCurrentFence() {
     return 1;
+}
+
+void hostRenderer_ForgetVertices(uint32_t address) {
+    std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    // A drawing call that waits keeps its copy.
+    s_state.m_streams.erase(s_state.m_streams.lower_bound({address, 0}), s_state.m_streams.upper_bound({address, UINT32_MAX}));
+    s_state.m_streamTextures.erase(s_state.m_streamTextures.lower_bound({address, 0}),
+                                   s_state.m_streamTextures.upper_bound({address, UINT32_MAX}));
 }
 
 /** The game waits before it writes to a buffer again. */

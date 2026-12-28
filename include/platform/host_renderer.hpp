@@ -82,6 +82,9 @@ void     hostRenderer_ReleaseThread();
 /** The memory of a resource has changed, or belongs to another resource now. */
 void     hostRenderer_ForgetTexture(const D3DResource* pTexture);
 
+/** The game has just written to vertices that this picture can have used before. address: where their buffer begins. */
+void     hostRenderer_ForgetVertices(uint32_t address);
+
 /** Every command has a fence: the value at its time. Values are never 0. */
 uint32_t hostRenderer_GetCurrentFence();
 /** Returns when the graphics chip has finished all commands of this fence. */

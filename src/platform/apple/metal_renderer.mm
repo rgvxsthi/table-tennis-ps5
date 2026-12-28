@@ -2311,6 +2311,9 @@ uint32_t hostRenderer_GetCurrentFence() {
     return s_state.m_fence;
 }
 
+/** The graphics chip reads the memory of the game itself. */
+void hostRenderer_ForgetVertices(uint32_t /*address*/) {}
+
 void hostRenderer_WaitForFence(uint32_t fence) {
     uint32_t last;
     {

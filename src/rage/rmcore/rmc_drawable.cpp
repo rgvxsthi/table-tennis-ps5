@@ -10,6 +10,9 @@
 #include <new>
 
 #include "platform/host_address.h"
+#if !TT_PLATFORM_XBOX360
+#include "platform/host_renderer.hpp"
+#endif
 #include "graphics/d3d_device.hpp"
 #include "graphics/grc_device.hpp"
 #include "graphics/grc_effect.hpp"
@@ -489,6 +492,9 @@ void rmcDrawable::SetBoneMatrices(const Matrix34* pMatrices, int count) {
     m_boneFrame = g_grcFrameCounter;
     m_pBoneMatrices = pMatrices;
     WriteBoneTransforms(GetBufferData(*pBuffer), pMatrices, count);
+#if !TT_PLATFORM_XBOX360
+    hostRenderer_ForgetVertices(pBuffer->m_address & ~3u);
+#endif
 }
 
 /** rmcDrawable::SetPreviousBoneMatrices @ 0x8225C720 | size: 0xC0 */
@@ -505,6 +511,9 @@ void rmcDrawable::SetPreviousBoneMatrices(const Matrix34* pMatrices, int) {
     m_previousBoneFrame = g_grcFrameCounter;
     m_pPreviousBoneMatrices = pMatrices;
     WriteBoneTransforms(GetBufferData(*pBuffer) + count, pMatrices, count);
+#if !TT_PLATFORM_XBOX360
+    hostRenderer_ForgetVertices(pBuffer->m_address & ~3u);
+#endif
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────────
