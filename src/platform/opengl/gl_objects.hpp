@@ -7,8 +7,11 @@
  */
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 #include "platform/platform.h"
 
@@ -49,8 +52,25 @@ inline int32_t ToPixels(int32_t length, float scale) {
 
 // ── Textures: gl_textures.cpp ────────────────────────────────────────────────────────────────────────────────────────
 
+/** In gl_hd_textures.cpp: what is shown instead of one or more textures of the game. */
+struct HdTexture {
+    GLuint                m_shownName;   // 0: not now
+    std::atomic<uint32_t> m_lastPicture; // in which it was wanted
+};
+
+/** Whether there is a larger texture for one that the game has loaded with the setting off. */
+struct HdQuestion {
+    uint32_t             m_width, m_height, m_dataFormat;
+    GLint                m_swizzle[4];
+    std::vector<uint8_t> m_rows;         // of the first level, one after the other
+    HdTexture*           m_pLarger;      // with m_isAnswered; null: there is none
+    std::atomic<bool>    m_isAnswered;
+};
+
 struct Texture {
-    GLuint      m_name;
+    GLuint      m_name;                  // the one to draw with
+    HdTexture*  m_pLarger;               // null: there is none
+    GLuint      m_ownName;               // with m_pLarger: the original
     SamplerKind m_kind;
     uint32_t    m_width, m_height, m_levelCount;    // for the game
     float       m_scale;                 // see GetScale
@@ -58,6 +78,8 @@ struct Texture {
     bool        m_isTarget;              // the destination of a resolve
     int         m_targetChannels[4];     // the part of the colour that each component gets in a resolve; -1: zero
     uint32_t    m_words[6];              // the description it was made from
+    bool        m_wasAsked;              // whether there is a larger one; also if there can be none
+    std::shared_ptr<HdQuestion> m_pQuestion;    // null: not now
 };
 
 /** With the contents that the game has in its memory. Null if the format is not known. */
@@ -78,6 +100,25 @@ GLuint         GetEmptyTexture(SamplerKind kind);
 GLuint         GetSampler(const uint32_t* states);
 /** Any thread. The texture itself goes with the next use of the textures. */
 void           ForgetTexture(const D3DResource* pResource);
+/** Any thread. The game has just read it from a file and will draw it soon. */
+void           PrepareTexture(D3DResource& resource);
+
+// ── Larger textures: gl_hd_textures.cpp ──────────────────────────────────────────────────────────────────────────────
+
+/** Any thread. Whether the player wants them and there is a pack. */
+bool           WantsHdTextures();
+/** Any thread. Loads the larger one for the rows of a first level. Null if the pack has none for it. */
+HdTexture*     UseHdTexture(uint32_t width, uint32_t height, uint32_t dataFormat, const GLint* pSwizzle,
+                            const std::vector<uint8_t>& rows);
+/** The same, but not at once. False if this picture has asked enough. */
+bool           CanAskForHdTexture();
+void           AskForHdTexture(std::shared_ptr<HdQuestion> pQuestion);
+/** With each use, so that it stays. */
+void           MarkHdTexture(HdTexture& texture);
+/** Once for each picture, before it is shown. */
+void           UpdateHdTextures();
+/** Once for each picture, right after it was shown. */
+void           CopyHdTextures();
 
 // ── Effects on the finished court: gl_effects.cpp ────────────────────────────────────────────────────────────────────
 

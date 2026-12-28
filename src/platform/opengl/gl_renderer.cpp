@@ -1882,6 +1882,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
     }
     FinishPendingDraw();
     GetMotionBlurOff() = IsMotionBlurOff();
+    UpdateHdTextures();
     const uint32_t number = ++s_state.m_pictureCount;
     if (std::exchange(s_state.m_hasNewGamma, false)) {
         glTextureSubImage2D(s_state.m_gammaRamp, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_SHORT, s_state.m_gamma);
@@ -1950,6 +1951,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
     s_state.m_hasFewConstants = IsSwitchedOn(HOST_SETTING_FEW_CONSTANTS);
     s_state.m_uploaded = 0;
     ShowPicture();
+    CopyHdTextures();
     ChoosePictureSize();
 }
 
@@ -1986,6 +1988,10 @@ void hostRenderer_ReleaseThread() {
 
 void hostRenderer_ForgetTexture(const D3DResource* pTexture) {
     ForgetTexture(pTexture);
+}
+
+void hostRenderer_PrepareTexture(D3DResource* pTexture) {
+    PrepareTexture(*pTexture);
 }
 
 uint32_t hostRenderer_GetCurrentFence() {

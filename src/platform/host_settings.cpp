@@ -34,6 +34,7 @@ constexpr Setting kSettings[HOST_SETTING_COUNT] = {
     {"anti_aliasing", 3, 0},
     {"sharpening", 3, 0},
     {"upscaler", 2, 0},
+    {"hd_textures", 2, 0},
     {"show_speed", 2, 0},
     {"merge_draws", 4, 1},
     {"fast_clears", 3, 0},

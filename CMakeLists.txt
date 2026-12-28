@@ -1006,6 +1006,7 @@ else()
         src/platform/desktop/host_screens.c
         src/platform/desktop/host_window.cpp
         src/platform/opengl/gl_effects.cpp
+        src/platform/opengl/gl_hd_textures.cpp
         src/platform/opengl/gl_overlay.cpp
         src/platform/opengl/gl_renderer.cpp
         src/platform/opengl/gl_textures.cpp

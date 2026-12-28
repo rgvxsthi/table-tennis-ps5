@@ -2306,6 +2306,8 @@ void hostRenderer_ForgetTexture(const D3DResource* pTexture) {
     ForgetTexture(pTexture);
 }
 
+void hostRenderer_PrepareTexture(D3DResource* /*pTexture*/) {}
+
 uint32_t hostRenderer_GetCurrentFence() {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
     return s_state.m_fence;
