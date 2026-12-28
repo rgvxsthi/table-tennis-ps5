@@ -29,7 +29,7 @@ struct Setting {
     int         m_usual;
 };
 constexpr Setting kSettings[HOST_SETTING_COUNT] = {
-    {"motion_blur", 2, 1},
+    {"motion_blur", 2, TT_PLATFORM_PS5 ? 0 : 1},     // with fewer than 60 pictures a second it leaves long trails
     {"resolution", 4, 0},
     {"anti_aliasing", 3, 0},
     {"sharpening", 3, 0},

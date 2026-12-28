@@ -15,7 +15,7 @@
  */
 #include "platform/platform.h"
 
-#if TT_PLATFORM_DESKTOP
+#if TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5
 
 #include "platform/opengl/gl_objects.hpp"
 
@@ -40,13 +40,19 @@
 #include "platform/app_files.hpp"
 #include "platform/host_settings.h"
 
+#if TT_PLATFORM_PS5
+extern "C" int64_t sceKernelGetDirectMemorySize(void);
+extern "C" int32_t sceKernelAvailableDirectMemorySize(int64_t start, int64_t end, size_t alignment, int64_t* pPlace,
+                                                      size_t* pSize);
+#endif
+
 namespace opengl {
 
 namespace {
 
 // The library for the console knows no compressed formats. It would unpack the blocks as well, while the game waits, and keep
 // them besides. So the thread does it.
-constexpr bool   kUnpacks = false;                          // the PlayStation 5 needs it
+constexpr bool   kUnpacks = TT_PLATFORM_PS5 != 0;
 constexpr size_t kMostMemory = (kUnpacks ? 3072u : 1024u) * size_t{1 << 20};    // for the larger textures
 constexpr size_t kMostRead = 96u << 20;                     // read and not yet copied
 constexpr double kLongestHold = 5.0;                        // seconds that the end of a loading screen can wait
@@ -400,6 +406,15 @@ void Open() {
         s_state.m_textures[i].m_entry = entries[i];
     }
     s_state.m_mostMemory = kMostMemory;
+#if TT_PLATFORM_PS5
+    constexpr size_t kFreeMemory = 3072u * size_t{1 << 20};    // for the pictures and buffers of the renderer
+    int64_t place = 0;
+    size_t free = 0;
+    if (sceKernelAvailableDirectMemorySize(0, sceKernelGetDirectMemorySize(), 0x200000, &place, &free) == 0) {
+        s_state.m_mostMemory = std::min(kMostMemory, free - std::min(free, kFreeMemory));
+        std::fprintf(stderr, "[hd] %zu MB of memory are free\n", free >> 20);
+    }
+#endif
     std::fprintf(stderr, "[hd] a pack with %zu larger textures; at most %zu MB\n", s_state.m_textures.size(),
                  s_state.m_mostMemory >> 20);
     s_state.m_isOpen = !entries.empty();
@@ -794,4 +809,4 @@ void CopyHdTextures() {
 
 }  // namespace opengl
 
-#endif  // TT_PLATFORM_DESKTOP
+#endif  // TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5

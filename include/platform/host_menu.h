@@ -16,7 +16,7 @@
 #include "platform/platform.h"
 #include "xam/input.h"
 
-#if TT_PLATFORM_DESKTOP
+#if TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5
 
 #ifdef __cplusplus
 extern "C" {

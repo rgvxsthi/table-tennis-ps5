@@ -6,7 +6,7 @@
  */
 #include "platform/platform.h"
 
-#if TT_PLATFORM_DESKTOP
+#if TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5
 
 #include "platform/opengl/stroke_font.hpp"
 

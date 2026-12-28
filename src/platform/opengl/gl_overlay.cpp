@@ -7,7 +7,7 @@
  */
 #include "platform/platform.h"
 
-#if TT_PLATFORM_DESKTOP
+#if TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5
 
 #include "platform/opengl/gl_overlay.hpp"
 
@@ -259,7 +259,7 @@ void AddMenu(Painter& painter, const hostMenuLine* lines, int count) {
     const float middle = y + kHintHeight / 2;
     float x = AddHint(painter, left + kEdge, middle, "^ ~", "Choose");
     x = AddHint(painter, x, middle, "< >", "Change");
-    AddHint(painter, x, middle, "B", "Close");
+    AddHint(painter, x, middle, TT_PLATFORM_PS5 ? "@" : "B", "Close");
 }
 
 // ── The speed ────────────────────────────────────────────────────────────────────────────────────────────────────────

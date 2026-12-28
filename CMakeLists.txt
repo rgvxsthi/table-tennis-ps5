@@ -1012,9 +1012,13 @@ elseif(TT_PS5)
         src/platform/ps5/host_input.cpp
         src/platform/ps5/host_screens.c
         src/platform/ps5/host_window.cpp
+        src/platform/opengl/gl_effects.cpp
+        src/platform/opengl/gl_hd_textures.cpp
+        src/platform/opengl/gl_overlay.cpp
         src/platform/opengl/gl_renderer.cpp
         src/platform/opengl/gl_textures.cpp
         src/platform/opengl/glsl_translator.cpp
+        src/platform/opengl/stroke_font.cpp
         tools/XenosRecomp/XenosRecomp/shader_recompiler.cpp
     )
 else()

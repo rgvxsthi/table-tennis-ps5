@@ -24,6 +24,7 @@
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <ps5_opengl_display_modes.h>
 
 #include "platform/host_ball_test.hpp"
 #include "platform/host_files.h"
@@ -83,14 +84,16 @@ void Init() {
     setenv("PS5_SHADER_CACHE_DIR", shaders.c_str(), 1);
     // The library then does its work in a thread of its own. That is most of the time of a picture.
     setenv("PS5_GLTHREAD", "1", 1);
-    // The motion blur leaves long trails behind the players when there are fewer than 60 pictures a second.
-    setenv("TT_MOTION_BLUR", "0", 0);
     // The log is a file. hostWindow_Update writes it once a second, so that no message holds up a picture.
     setvbuf(stdout, nullptr, _IOFBF, 1 << 20);
     setvbuf(stderr, nullptr, _IOFBF, 1 << 20);
     EGLConfig config = nullptr;
     EGLint count = 0;
     s_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    // The console makes it smaller for a screen with fewer lines. Without this it would be 1920x1080.
+    if (!eglSetDisplayModePS5(s_display, 3840, 2160) || !eglSetDisplayRefreshPS5(s_display, 60)) {
+        std::fprintf(stderr, "[opengl] the screen does not get 2160 lines: %x\n", static_cast<unsigned>(eglGetError()));
+    }
     if (s_display == EGL_NO_DISPLAY || !eglInitialize(s_display, nullptr, nullptr) || !eglBindAPI(EGL_OPENGL_API) ||
         !eglChooseConfig(s_display, kConfig, &config, 1, &count) || count != 1) {
         std::fprintf(stderr, "[opengl] there is no display: %x\n", static_cast<unsigned>(eglGetError()));
