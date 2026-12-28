@@ -42,6 +42,10 @@ def _command(target):
                                  text=True).stdout.strip() + "/include"
         return [LLVM / "bin/clang++", "--target=powerpc-none-eabi", "-mcpu=750", "-fsigned-char", "-fno-exceptions", "-fno-rtti",
                 "-nostdinc", "-isystem", HERE / "ppc_headers", "-isystem", include]
+    if target == "ps5":
+        sdk = Path(os.environ["PS5_PAYLOAD_SDK"])
+        return [LLVM / "bin/clang++", "--target=x86_64-sie-ps5", "-fvisibility-nodllstorageclass=default", "-isysroot", sdk,
+                "-isystem", sdk / "target/include/c++/v1", "-isystem", sdk / "target/include"]
     if target == "linux":
         return [LLVM / "bin/clang++", "--target=x86_64-linux-gnu", "-stdlib=libc++"]
     sdk, triple = {"macos": ("macosx", "arm64-apple-macos14.0"), "ios": ("iphoneos", "arm64-apple-ios17.0")}[target]
@@ -167,7 +171,7 @@ class Layouts:
             if parent.tag in ("DW_TAG_namespace", "DW_TAG_structure_type", "DW_TAG_class_type", "DW_TAG_union_type"):
                 name = (self._text(parent, "DW_AT_name") or "(anonymous)") + "::" + name
             parent = parent.get_parent()
-        if self.target == "linux":                               # there uint64_t is an unsigned long
+        if self.target in ("linux", "ps5"):                      # there uint64_t is an unsigned long
             name = re.sub(r"(?<!long )\blong\b(?! long| double)", "long long", name)
         return _library_name(name)
 
