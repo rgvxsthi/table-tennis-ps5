@@ -1,5 +1,5 @@
 /**
- * gl_effects.cpp — smooth edges and a sharper picture for the OpenGL renderer
+ * gl_effects.cpp — smooth edges, a sharper picture and a larger one for the OpenGL renderer
  * Rockstar Presents Table Tennis
  *
  * Not part of the original game. The game says when the court and its effects are finished and the texts and menus are still
@@ -8,7 +8,8 @@
  *
  * Fxaa is written for this program after the description of the method: Timothy Lottes, "FXAA", NVIDIA 2009. The three
  * shaders of SMAA are those of src/platform/apple/smaa_shaders.metal, without the parts for the depth and for light above
- * white. They come from SMAA.hlsl:
+ * white. The sharpening and the larger picture are RCAS and EASU of FSR 1 (ffx_fsr1.h), written again with vectors and
+ * without divisions by zero. Below are the terms of SMAA.hlsl and then those of FSR 1.
  *
  * Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)
  * Copyright (C) 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)
@@ -35,6 +36,26 @@
  * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
+ *
+ * Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
  */
 #include "platform/platform.h"
 
@@ -311,29 +332,104 @@ void main() {
 }
 )";
 
-/** Adds the difference to the four pixels around, less where it is large already, so that edges get no bright seams. */
+/** RCAS: takes as much of the four pixels around away as the colours allow, and less for a single pixel that sticks out. */
 const char kSharpenText[] = R"(layout(location = 1) uniform float u_Strength;
+layout(location = 0) in vec2 v_Place;
 layout(location = 0) out vec4 o_Color;
+float most(vec3 color) { return max(color.r, max(color.g, color.b)); }
 void main() {
-    ivec2 id = ivec2(gl_FragCoord.xy);
-    vec4 middle = pixelAt(id);
-    vec3 a = pixelAt(id - ivec2(1, 0)).rgb, b = pixelAt(id + ivec2(1, 0)).rgb;
-    vec3 c = pixelAt(id - ivec2(0, 1)).rgb, d = pixelAt(id + ivec2(0, 1)).rgb;
-    vec3 least = min(middle.rgb, min(min(a, b), min(c, d))), most = max(middle.rgb, max(max(a, b), max(c, d)));
-    vec3 room = 1.0 - (most - least);
-    vec3 added = u_Strength * room * room * (middle.rgb - 0.25 * (a + b + c + d));
-    o_Color = vec4(clamp(middle.rgb + added, 0.0, 1.0), middle.a);
+    const float kLimit = 0.25 - 1.0 / 16.0, kNearZero = 1.0e-5;
+    ivec2 id = ivec2(v_Place * vec2(textureSize(s_Color, 0)));    // the rows of the window count from below
+    vec4 e = pixelAt(id);
+    vec3 b = pixelAt(id - ivec2(0, 1)).rgb, h = pixelAt(id + ivec2(0, 1)).rgb;
+    vec3 d = pixelAt(id - ivec2(1, 0)).rgb, f = pixelAt(id + ivec2(1, 0)).rgb;
+    const vec3 kLuma = vec3(0.5, 1.0, 0.5);
+    vec4 ring = vec4(dot(b, kLuma), dot(d, kLuma), dot(f, kLuma), dot(h, kLuma));
+    float middle = dot(e.rgb, kLuma);
+    float highest = max(middle, max(max(ring.x, ring.y), max(ring.z, ring.w)));
+    float lowest = min(middle, min(min(ring.x, ring.y), min(ring.z, ring.w)));
+    float noise = 1.0 - 0.5 * clamp(abs(dot(ring, vec4(0.25)) - middle) / max(highest - lowest, kNearZero), 0.0, 1.0);
+    vec3 least = min(min(b, d), min(f, h)), largest = max(max(b, d), max(f, h));
+    vec3 hitMin = min(least, e.rgb) / max(4.0 * largest, kNearZero);
+    vec3 hitMax = (1.0 - max(largest, e.rgb)) / min(4.0 * least - 4.0, -kNearZero);
+    float lobe = max(-kLimit, min(most(max(-hitMin, hitMax)), 0.0)) * u_Strength * noise;
+    o_Color = vec4((lobe * (b + d + f + h) + e.rgb) / (4.0 * lobe + 1.0), e.a);
+}
+)";
+
+/** EASU: 12 pixels around a place, with a filter that is stretched along the edge there. */
+const char kUpscaleText[] = R"(layout(location = 0) in vec2 v_Place;
+layout(location = 0) out vec4 o_Color;
+float roughInverse(float a) { return uintBitsToFloat(0x7EF07EBBu - floatBitsToUint(a)); }    // of 0 a large number
+void addTap(inout vec3 color, inout float weight, vec2 offset, vec2 dir, vec2 len, float lobe, float clip, vec3 tap) {
+    vec2 v = vec2(dot(offset, dir), dot(offset, vec2(-dir.y, dir.x))) * len;
+    float d2 = min(dot(v, v), clip);
+    // An approximation of lanczos2 without a sine
+    float base = 2.0 / 5.0 * d2 - 1.0;
+    float window = lobe * d2 - 1.0;
+    float w = (25.0 / 16.0 * base * base - (25.0 / 16.0 - 1.0)) * window * window;
+    color += tap * w;
+    weight += w;
+}
+/** The direction and the strength of the edge at c, from the cross  a / b c d / e. */
+void addEdge(inout vec2 dir, inout float len, float w, float a, float b, float c, float d, float e) {
+    vec2 whole = vec2(d - b, e - a);
+    vec2 larger = max(abs(vec2(d - c, e - c)), abs(vec2(c - b, c - a)));
+    vec2 part = clamp(abs(whole) * vec2(roughInverse(larger.x), roughInverse(larger.y)), 0.0, 1.0);
+    dir += whole * w;
+    len += dot(part * part, vec2(w));
+}
+vec3 tap(ivec2 id) { return pixelAt(id).rgb; }
+float luma(vec3 color) { return dot(color, vec3(0.5, 1.0, 0.5)); }
+void main() {
+    vec2 pp = v_Place * vec2(textureSize(s_Color, 0)) - 0.5;
+    ivec2 id = ivec2(floor(pp));
+    pp = fract(pp);
+    //    b c
+    //  e f g h
+    //  i j k l
+    //    n o
+    vec3 b = tap(id + ivec2(0, -1)), c = tap(id + ivec2(1, -1));
+    vec3 e = tap(id + ivec2(-1, 0)), f = tap(id), g = tap(id + ivec2(1, 0)), h = tap(id + ivec2(2, 0));
+    vec3 i = tap(id + ivec2(-1, 1)), j = tap(id + ivec2(0, 1)), k = tap(id + ivec2(1, 1)), l = tap(id + ivec2(2, 1));
+    vec3 n = tap(id + ivec2(0, 2)), o = tap(id + ivec2(1, 2));
+    float fL = luma(f), gL = luma(g), jL = luma(j), kL = luma(k);
+    vec2 dir = vec2(0.0);
+    float len = 0.0;
+    addEdge(dir, len, (1.0 - pp.x) * (1.0 - pp.y), luma(b), luma(e), fL, gL, jL);
+    addEdge(dir, len, pp.x * (1.0 - pp.y), luma(c), fL, gL, luma(h), kL);
+    addEdge(dir, len, (1.0 - pp.x) * pp.y, fL, luma(i), jL, kL, luma(n));
+    addEdge(dir, len, pp.x * pp.y, gL, jL, kL, luma(l), luma(o));
+    float square = dot(dir, dir);
+    dir = square < 1.0 / 32768.0 ? vec2(1.0, 0.0) : dir * inversesqrt(square);
+    len = 0.25 * len * len;
+    float stretch = 1.0 / max(abs(dir.x), abs(dir.y));
+    vec2 lengths = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    float lobe = 0.5 + (1.0 / 4.0 - 0.04 - 0.5) * len;
+    float clip = 1.0 / lobe;
+    vec3 color = vec3(0.0);
+    float weight = 0.0;
+#define TAP(X, Y, COLOR) addTap(color, weight, vec2(X, Y) - pp, dir, lengths, lobe, clip, COLOR)
+    TAP(0.0, -1.0, b); TAP(1.0, -1.0, c);
+    TAP(-1.0, 0.0, e); TAP(0.0, 0.0, f); TAP(1.0, 0.0, g); TAP(2.0, 0.0, h);
+    TAP(-1.0, 1.0, i); TAP(0.0, 1.0, j); TAP(1.0, 1.0, k); TAP(2.0, 1.0, l);
+    TAP(0.0, 2.0, n); TAP(1.0, 2.0, o);
+    // Not beyond the four pixels nearest to it
+    o_Color = vec4(clamp(color / weight, min(min(f, g), min(j, k)), max(max(f, g), max(j, k))), 1.0);
 }
 )";
 
 enum { kOff, kFxaa, kSmaa };    // of HOST_SETTING_ANTI_ALIASING
+constexpr float kStrengths[] = {0.0f, 0.5f, 1.0f};    // by HOST_SETTING_SHARPENING
 
 struct State {
-    GLuint  m_copy, m_fxaa, m_edgesOf, m_weightsOf, m_blend, m_sharpen;    // programs
+    GLuint  m_copy, m_fxaa, m_edgesOf, m_weightsOf, m_blend, m_sharpen, m_upscale;    // programs
     GLuint  m_areas, m_lengths, m_linear, m_nearest;
     GLuint  m_framebuffer;
     GLsizei m_width, m_height;                                             // of the next three
     GLuint  m_second, m_edges, m_weights;
+    GLuint  m_shown, m_larger;                                             // for DrawUpscaled
+    GLsizei m_shownWidth, m_largerWidth;
 };
 State s_state{};
 
@@ -362,6 +458,7 @@ void Prepare() {
     s_state.m_copy = MakeProgram(kCopyText, "copy of the picture");
     s_state.m_fxaa = MakeProgram(kFxaaText, "FXAA");
     s_state.m_sharpen = MakeProgram(kSharpenText, "sharpening");
+    s_state.m_upscale = MakeProgram(kUpscaleText, "a larger picture");
     s_state.m_linear = MakeSampler(GL_LINEAR);
     glCreateFramebuffers(1, &s_state.m_framebuffer);
 }
@@ -384,10 +481,10 @@ void DeleteTexture(GLuint& texture) {
     texture = 0;
 }
 
-void Draw(GLuint program, GLuint target) {
+void Draw(GLuint program, GLuint target, GLsizei width, GLsizei height) {
     glNamedFramebufferTexture(s_state.m_framebuffer, GL_COLOR_ATTACHMENT0, target, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_state.m_framebuffer);
-    Cover(program, 0, 0, s_state.m_width, s_state.m_height);
+    Cover(program, 0, 0, width, height);
 }
 
 void Bind(GLuint unit, GLuint texture, GLuint sampler) {
@@ -397,9 +494,8 @@ void Bind(GLuint unit, GLuint texture, GLuint sampler) {
 
 }  // namespace
 
-void DrawEffects(GLuint picture, GLenum format, GLsizei width, GLsizei height, bool hasEmptyEdge) {
+void DrawEffects(GLuint picture, GLenum format, GLsizei width, GLsizei height, bool hasEmptyEdge, int sharpening) {
     const int antiAliasing = hostSettings_Get(HOST_SETTING_ANTI_ALIASING);
-    const int sharpening = hostSettings_Get(HOST_SETTING_SHARPENING);
     const bool isOff = antiAliasing == kOff && sharpening == 0;
     if (isOff || width != s_state.m_width || height != s_state.m_height) {
         DeleteTexture(s_state.m_second);
@@ -429,25 +525,63 @@ void DrawEffects(GLuint picture, GLenum format, GLsizei width, GLsizei height, b
         first = s_state.m_blend;
         Bind(0, picture, s_state.m_linear);
         glProgramUniform1i(s_state.m_edgesOf, 0, hasEmptyEdge);
-        Draw(s_state.m_edgesOf, s_state.m_edges);
+        Draw(s_state.m_edgesOf, s_state.m_edges, width, height);
         Bind(0, s_state.m_edges, s_state.m_linear);
         Bind(1, s_state.m_areas, s_state.m_linear);
         Bind(2, s_state.m_lengths, s_state.m_nearest);
-        Draw(s_state.m_weightsOf, s_state.m_weights);
+        Draw(s_state.m_weightsOf, s_state.m_weights, width, height);
         Bind(1, s_state.m_weights, s_state.m_linear);
     }
     Bind(0, picture, s_state.m_linear);
     glProgramUniform1i(first, 0, hasEmptyEdge);
-    Draw(first, s_state.m_second);
+    Draw(first, s_state.m_second, width, height);
 
-    static const float kStrengths[] = {0.0f, 0.5f, 1.0f};
     Bind(0, s_state.m_second, s_state.m_linear);
     if (sharpening != 0) {
         glProgramUniform1f(s_state.m_sharpen, 1, kStrengths[sharpening]);
     }
     const GLuint second = sharpening != 0 ? s_state.m_sharpen : s_state.m_copy;
     glProgramUniform1i(second, 0, 0);
-    Draw(second, picture);
+    Draw(second, picture, width, height);
+}
+
+void ForgetUpscaled() {
+    DeleteTexture(s_state.m_shown);
+    DeleteTexture(s_state.m_larger);
+}
+
+void DrawUpscaled(GLuint show, GLsizei width, GLsizei height, const hostRect& area, int sharpening) {
+    const GLsizei areaWidth = area.m_right - area.m_left;
+    const GLsizei areaHeight = area.m_bottom - area.m_top;
+    if (s_state.m_framebuffer == 0) {
+        Prepare();
+    }
+    if (s_state.m_shown == 0 || s_state.m_shownWidth != width) {
+        DeleteTexture(s_state.m_shown);
+        s_state.m_shown = MakeTexture(GL_RGBA8, width, height);
+        s_state.m_shownWidth = width;
+    }
+    if (s_state.m_larger != 0 && (sharpening == 0 || s_state.m_largerWidth != areaWidth)) {
+        DeleteTexture(s_state.m_larger);
+    }
+    if (s_state.m_larger == 0 && sharpening != 0) {
+        s_state.m_larger = MakeTexture(GL_RGBA8, areaWidth, areaHeight);
+        s_state.m_largerWidth = areaWidth;
+    }
+    Draw(show, s_state.m_shown, width, height);    // with the brightness of the screen, which the filter counts on
+    Bind(0, s_state.m_shown, s_state.m_linear);
+    GLuint last = s_state.m_upscale;
+    if (sharpening != 0) {
+        Draw(s_state.m_upscale, s_state.m_larger, areaWidth, areaHeight);
+        Bind(0, s_state.m_larger, s_state.m_linear);
+        last = s_state.m_sharpen;
+        glProgramUniform1f(last, 1, kStrengths[sharpening]);
+        glProgramUniform1i(last, 0, 0);
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);    // the first row of the window is the lower one
+    Cover(last, area.m_left, area.m_top, areaWidth, areaHeight);
+    glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
 }
 
 }  // namespace opengl

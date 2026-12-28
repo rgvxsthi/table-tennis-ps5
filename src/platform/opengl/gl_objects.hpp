@@ -82,7 +82,11 @@ void           ForgetTexture(const D3DResource* pResource);
 // ── Effects on the finished court: gl_effects.cpp ────────────────────────────────────────────────────────────────────
 
 /** hasEmptyEdge: the first row and column have nothing. */
-void   DrawEffects(GLuint picture, GLenum format, GLsizei width, GLsizei height, bool hasEmptyEdge);
+void   DrawEffects(GLuint picture, GLenum format, GLsizei width, GLsizei height, bool hasEmptyEdge, int sharpening);
+/** Shows a picture in a larger area of the window. show: the program that would do it without this; its textures are bound. */
+void   DrawUpscaled(GLuint show, GLsizei width, GLsizei height, const hostRect& area, int sharpening);
+/** Nothing is made larger any more. */
+void   ForgetUpscaled();
 
 /** In gl_renderer.cpp: a program for Cover. pName: for messages. */
 GLuint MakeCoverProgram(const char* pPixelText, const char* pName);

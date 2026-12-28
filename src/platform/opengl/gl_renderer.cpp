@@ -190,6 +190,7 @@ struct State {
     const Target*                                      m_pLastColor;         // that was drawn to
     int                                                m_wantedSize, m_size; // of the setting, and what there is memory for
     bool                                               m_lacksMemory;        // for a texture of the last picture
+    bool                                               m_isUpscaled;         // this picture, with DrawUpscaled
 
     Constants                                          m_vertexConstants, m_pixelConstants;     // of the last call
     LastDraw                                           m_last;
@@ -554,6 +555,10 @@ void ChoosePictureSize() {
         }
         ResizeTargetTextures();
     }
+    int width, height;
+    GetWindowSize(width, height);
+    s_state.m_isUpscaled = hostSettings_Get(HOST_SETTING_UPSCALER) != 0 &&
+                           std::min(width, height * 16 / 9) > ToPixels(kScreenWidth, s_state.m_pictureScale);
 }
 
 const Target* GetTarget(D3DResource* pSurface, bool isDepthStencil) {
@@ -1667,7 +1672,8 @@ void hostScene_KeepPicture() {
     if (pTarget != nullptr && pTarget->m_width == kScreenWidth && pTarget->m_height == kScreenHeight) {
         FinishClears({{pTarget}, nullptr});
         DrawEffects(pTarget->m_name, pTarget->m_format, ToPixels(kScreenWidth, pTarget->m_scale),
-                    ToPixels(kScreenHeight, pTarget->m_scale), pTarget->m_scale > 1.0f);
+                    ToPixels(kScreenHeight, pTarget->m_scale), pTarget->m_scale > 1.0f,
+                    s_state.m_isUpscaled ? 0 : hostSettings_Get(HOST_SETTING_SHARPENING));
     }
 }
 
@@ -1901,9 +1907,17 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
         // second ones are shown there too.
         const float first = pTexture->m_scale > 1.0f ? 1.5f / pTexture->m_scale : 0.0f;
         glProgramUniform2f(s_state.m_show, 0, first / static_cast<float>(pictureWidth), first / static_cast<float>(pictureHeight));
-        glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);    // the first row of the window is the lower one
-        Cover(s_state.m_show, (width - shownWidth) / 2, (height - shownHeight) / 2, shownWidth, shownHeight);
-        glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
+        const GLint left = (width - shownWidth) / 2;
+        const GLint top = (height - shownHeight) / 2;
+        if (s_state.m_isUpscaled) {
+            DrawUpscaled(s_state.m_show, ToPixels(pictureWidth, pTexture->m_scale), ToPixels(pictureHeight, pTexture->m_scale),
+                         {left, top, left + shownWidth, top + shownHeight}, hostSettings_Get(HOST_SETTING_SHARPENING));
+        } else {
+            ForgetUpscaled();
+            glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);    // the first row of the window is the lower one
+            Cover(s_state.m_show, left, top, shownWidth, shownHeight);
+            glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
+        }
         DrawOverlay(width, height, s_state.m_vertexArray);
         SavePicture(number, width, height);
     }

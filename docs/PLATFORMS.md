@@ -70,7 +70,9 @@ The game always draws for a screen of 1280 x 720. The setting `resolution` gives
 
 The settings `anti_aliasing` (FXAA, SMAA 1x) and `sharpening` change the finished court with its trails and lights, before the score, texts and menus are drawn on it (`hostScene_KeepPicture`, `gl_effects.cpp`). Movies and menus without a court are not changed.
 
-FXAA is written for this program. SMAA is by Jorge Jimenez and others; its terms are at the beginning of the file.
+A picture with fewer lines than the screen is made larger at the end, with everything that is drawn on it. The setting `upscaler` says how: 0 with the linear filter of the graphics chip, 1 with EASU of FSR 1, which keeps edges sharp. With it the sharpening is RCAS on the larger picture instead of the step before the texts, so that it is not done twice.
+
+FXAA is written for this program. SMAA is by Jorge Jimenez and others, FSR 1 by AMD; their terms are at the beginning of the file.
 
 ## Files of the game
 
