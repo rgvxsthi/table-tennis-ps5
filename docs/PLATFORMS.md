@@ -11,6 +11,7 @@ The code of the game is written for the Xbox 360 and stays as the original has i
 |`TT_PLATFORM_XBOX360`|A PowerPC compiler. Nothing of the host is compiled.|
 |`TT_PLATFORM_MACOS`|macOS|
 |`TT_PLATFORM_IOS`|iOS and iPadOS|
+|`TT_PLATFORM_PS5`|PlayStation 5, as a homebrew app|
 |`TT_PLATFORM_DESKTOP`|Everything else, with SDL2 and OpenGL; tested on Linux|
 
 `TT_PLATFORM_APPLE` is 1 for macOS and iOS. Ask with `#if TT_PLATFORM_X`, never with `#ifdef`.
@@ -18,7 +19,7 @@ The code of the game is written for the Xbox 360 and stays as the original has i
 ## Rules
 
 1. The game does not ask for the platform. It calls a small interface in `include/platform`, which is empty for the console.
-2. Each interface has one implementation for each platform, in files of their own: `src/platform/apple` or `src/platform/desktop`. The renderer for OpenGL is in `src/platform/opengl`. `CMakeLists.txt` picks the files, and each file is also inside its own `#if`.
+2. Each interface has one implementation for each platform, in files of their own: `src/platform/apple`, `src/platform/desktop` or `src/platform/ps5`. The renderer for OpenGL, which the last two share, is in `src/platform/opengl`. `CMakeLists.txt` picks the files, and each file is also inside its own `#if`.
 3. No type of Apple's frameworks leaves `src/platform/apple`.
 4. A change to a file of the original must not change its PowerPC code. Compile it before and after and compare the objects.
 5. A function that does not do its work says so once with `HOST_NOT_IMPLEMENTED` (`src/platform/host_log.h`) and returns an error. It does not pretend to succeed.
@@ -43,6 +44,8 @@ The code of the game is written for the Xbox 360 and stays as the original has i
 |`host_controls_page.hpp`|the line Motion Controls in the game options, see [apple/MOTION_CONTROLS.md](apple/MOTION_CONTROLS.md)|yes|same code, not tested|empty|
 |`host_motion.hpp`, `host_latency.hpp`|swings with a flick, and controllers that are read as late as possible, see [apple/MOTION_CONTROLS.md](apple/MOTION_CONTROLS.md)|yes|same code, not tested|empty|
 |`host_heap.h`, `host_thread.h`|memory in the 32-bit range, thread-local block|yes|not tested|yes|
+
+On the PlayStation 5 the window, sound, controllers and folders have files of their own in `src/platform/ps5`; the renderer, the movies and the decoder for the sounds are those of the desktop. See [PS5.md](PS5.md).
 
 The replacement of the console's libraries that all hosts share is in `src/platform` (Direct3D, effects, resource files) and `src/xam` (kernel, network, profiles; `src/xam/live` for Xbox Live).
 
@@ -76,7 +79,7 @@ On Apple's systems the program reads only files that were converted ahead of tim
 |`TT_BUTTONS`|buttons pressed at certain pictures, like `1500:start,1700:down,1750:a*30`, or `1500:a*30/200` for every 200 pictures. Keyboard and controllers do not count then, and the window stays in the background; for checks of the menus, see `src/platform/button_script.hpp`|
 |`TT_MOTION`|0 or 1 switches Motion Controls for one run, on Apple's systems|
 |`TT_FIXED_STEP`|how far the game goes on with each picture. 0: by the time that has passed, as usual. 1: by 1/60 s, as on the console, so that the same buttons at the same pictures give the same game; `TT_BUTTONS`, `TT_PICTURES` and `TT_BALL_TEST` do that by themselves. A larger number: that many pictures per second, all of the same length; for checks of the game at other rates|
-|`TT_MOTION_BLUR`|0 leaves out the motion blur of the players and the paddles, with OpenGL|
+|`TT_MOTION_BLUR`|0 leaves out the motion blur of the players and the paddles, with OpenGL. It is left out on the PlayStation 5|
 |`TT_GRAPHICS`, `TT_WINDOW_SIZE`, `TT_TOUCH`, `TT_TAPS`, `TT_SAFE_AREA`|see [apple/GRAPHICS.md](apple/GRAPHICS.md)|
 
 The console shows 60 pictures per second, and the game counts on it: each one is 1/60 s of the game. On a host there are as many as it can draw, and the game goes on by the time that has passed (`include/platform/host_frame_time.hpp`). What the game adds or takes away once per picture goes through the functions `hostFrameTime_` there; for the console they return what they get. New code must not count pictures either. Below 30 pictures per second the game gets slower instead of taking longer steps.
