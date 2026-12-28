@@ -27,6 +27,16 @@ private:
     std::string m_text;
 };
 
+/** A file that cannot be written. */
+class WriteError : public Error {
+public:
+    WriteError(const std::string& path, int code);
+    bool IsDriveFull() const;
+
+private:
+    int m_code;     // errno
+};
+
 /** Memory for whole files. It comes from malloc and not from the heap of the game, which is small. */
 class Buffer {
 public:
