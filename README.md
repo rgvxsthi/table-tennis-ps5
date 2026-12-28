@@ -66,7 +66,7 @@ What the number does not show:
 |Works|Not finished|
 |-|-|
 |Menus, movies, characters, music and sound, whole matches|The effects and the page "Graphics Settings" of the Mac|
-|Controllers; on Linux nearly 60 pictures per second in matches|No keyboard and no installer: the files are converted by a command|
+|Controllers; on Linux nearly 60 pictures per second in matches|No keyboard; on Linux no installer: the files are converted by a command|
 |Saved games|PlayStation 5: 33 to 44 pictures per second in matches, drawn at 1280x720, slight glitches on the hands during fast shots|
 
 Linux was tried on x86-64 with Ubuntu 24.04 and a graphics chip of AMD. ARM is not supported yet. The PlayStation 5 was a Slim with firmware 14.23.
@@ -135,17 +135,17 @@ Shaders and movies need no conversion here. To keep the files elsewhere, set `TT
 
 Only for a console that can start homebrew. In short; [docs/PS5.md](docs/PS5.md) has the details, the tools and the controls:
 
-1. Convert the archives on Linux, as above. The converted files are the same for both.
-2. Copy the files of the disc to `/data/tabletennis/game/` and the folder `converted` to `/data/tabletennis/converted/`. A folder `tabletennis` on a USB drive works too.
-3. Build the app with `sh tools/ps5/build.sh` and copy `build_ps5/PPSA99706` to `/data/homebrew/`.
-4. Register it with your homebrew loader and start it from the home screen.
+1. Build the app with `sh tools/ps5/build.sh` and copy `build_ps5/PPSA99706` to `/data/homebrew/`.
+2. Register it with your homebrew loader.
+3. Put your copy of the game, a disc image or a folder with its files, on a USB drive or into `/data`.
+4. Start the app from the home screen. The first time it converts your copy ([how](docs/PS5.md#bring-your-copy-of-the-game)).
 
 ### Where the files go
 
 ||macOS|Linux, from the folder of the project|PlayStation 5|
 |-|-|-|-|
-|Files of the disc|any place; the installer asks|`gamefiles/`|`/data/tabletennis/game/`|
-|Check that this is there||`gamefiles/assets/assets.rpf`|`/data/tabletennis/game/assets/assets.rpf`|
+|Files of the disc|any place; the installer asks|`gamefiles/`|a USB drive or `/data`; the installer looks for them|
+|Check that this is there||`gamefiles/assets/assets.rpf`||
 |Converted archives|`~/Library/Application Support/TableTennis/converted/`|`converted/assets/store.bin`|`/data/tabletennis/converted/assets/store.bin`|
 |Saved games|`~/Library/Application Support/TableTennis/saves/`|`cache/saved/`|`/data/tabletennis/saved/`|
 |Messages|`~/Library/Application Support/TableTennis/logs/`|the terminal|`/data/tabletennis/log.txt`|
