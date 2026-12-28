@@ -101,7 +101,7 @@ bool hostInput_GetPad(uint32_t user, XINPUT_GAMEPAD* pad)
     };
     *pad = {};
     if (buttonScript_IsUsed()) {
-        return user == 0 && buttonScript_Read(hostRenderer_GetPictureNumber(), *pad);
+        return buttonScript_Read(hostRenderer_GetPictureNumber(), *pad, user);
     }
     SDL_GameController* const controller = GetController(user);
     if (controller == NULL) {

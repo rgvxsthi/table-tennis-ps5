@@ -75,6 +75,7 @@ On Apple's systems the program reads only files that were converted ahead of tim
 |`TT_SOUND_FILE`, `TT_SOUND_SECONDS`|a WAV file (six channels, 48000 Hz) that the mixed sound is written to, for 60 seconds or another time; the program itself is silent then; for checks of the sound|
 |`TT_SOUND_TEST`|1 plays the sounds of a match in the menu: the ball from eight sides, the hall, the crowd, the announcer; see `src/platform/host_sound_test.cpp`|
 |`TT_BUTTONS`|buttons pressed at certain pictures, like `1500:start,1700:down,1750:a*30`, or `1500:a*30/200` for every 200 pictures. Keyboard and controllers do not count then, and the window stays in the background; for checks of the menus, see `src/platform/button_script.hpp`|
+|`TT_BUTTONS2`|the same for the controller of a second player, who has none without it; not on Apple's systems. `5000:away*300` takes a controller away for 300 pictures, in either variable|
 |`TT_MOTION`|0 or 1 switches Motion Controls for one run, on Apple's systems|
 |`TT_FIXED_STEP`|how far the game goes on with each picture. 0: by the time that has passed, as usual. 1: by 1/60 s, as on the console, so that the same buttons at the same pictures give the same game; `TT_BUTTONS`, `TT_PICTURES` and `TT_BALL_TEST` do that by themselves. A larger number: that many pictures per second, all of the same length; for checks of the game at other rates|
 |`TT_MOTION_BLUR`|0 leaves out the motion blur of the players and the paddles, with OpenGL. Without it the setting `motion_blur` counts|
