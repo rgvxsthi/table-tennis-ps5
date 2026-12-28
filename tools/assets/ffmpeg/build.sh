@@ -1,7 +1,7 @@
 #!/bin/sh
 # build.sh: makes the small part of FFmpeg that the game needs, as static libraries.
 #
-#     tools/assets/ffmpeg/build.sh macos|ios [FOLDER]        default: build_ffmpeg/macos or build_ffmpeg/ios
+#     tools/assets/ffmpeg/build.sh macos|ios|ps5 [FOLDER]        default: build_ffmpeg/macos and so on
 #
 # The decoders of XMA play the sounds, on both systems. Those of Bink are only for the installer, which turns the movies into a
 # format that the system can play. Nothing else is in it: no encoder, no network, no program. It stays under the LGPL 2.1;
@@ -17,7 +17,8 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 case $kind in
     macos) sdk=macosx; target=arm64-apple-macos14.0 ;;
     ios) sdk=iphoneos; target=arm64-apple-ios17.0 ;;
-    *) echo "usage: $0 macos|ios [FOLDER]" >&2; exit 2 ;;
+    ps5) ;;      # with the variables of tools/ps5/toolchain.cmake
+    *) echo "usage: $0 macos|ios|ps5 [FOLDER]" >&2; exit 2 ;;
 esac
 output=${2:-$root/build_ffmpeg/$kind}
 work=$root/build_ffmpeg/work
@@ -37,12 +38,19 @@ fi
 
 mkdir -p "$work/$kind"
 cd "$work/$kind"
-flags="-target $target -isysroot $(xcrun --sdk $sdk --show-sdk-path)"
-"$source/configure" --prefix="$output" --enable-cross-compile --target-os=darwin --arch=arm64 \
-    --cc="xcrun --sdk $sdk clang" --extra-cflags="$flags" --extra-ldflags="$flags" \
+if [ "$kind" = ps5 ]; then
+    set -- --target-os=freebsd --arch=x86_64 --disable-x86asm --cc="$PS5_APP_TEMPLATE/tooling/prospero-clang18" \
+        --ar=llvm-ar-18 --ranlib=llvm-ranlib-18 --nm=llvm-nm-18 --extra-cflags=-fPIC \
+        --ld="$PS5_PAYLOAD_SDK/bin/prospero-lld" --extra-ldflags="-z defs -e main -L$PS5_PAYLOAD_SDK/target/lib" \
+        --extra-libs="-lkernel -lSceLibcInternal"
+else
+    flags="-target $target -isysroot $(xcrun --sdk $sdk --show-sdk-path)"
+    set -- --target-os=darwin --arch=arm64 --cc="xcrun --sdk $sdk clang" --extra-cflags="$flags" --extra-ldflags="$flags"
+fi
+"$source/configure" --prefix="$output" --enable-cross-compile "$@" \
     --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-network --disable-debug \
     --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample --enable-static --disable-shared --enable-pic \
-    --enable-decoder=xma1,xma2,bink,binkaudio_dct,binkaudio_rdft --enable-demuxer=bink
-make -j"$(sysctl -n hw.ncpu)" >/dev/null
+    --enable-decoder=xma1,xma2,bink,binkaudio_dct,binkaudio_rdft --enable-demuxer=bink --enable-protocol=file
+make -j"$(getconf _NPROCESSORS_ONLN)" >/dev/null
 make install >/dev/null
 ls -l "$output/lib"
