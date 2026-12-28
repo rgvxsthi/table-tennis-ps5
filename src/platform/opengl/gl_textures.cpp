@@ -8,7 +8,7 @@
  */
 #include "platform/platform.h"
 
-#if TT_PLATFORM_DESKTOP
+#if TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5
 
 #include "platform/opengl/gl_objects.hpp"
 
@@ -326,4 +326,4 @@ void ForgetTexture(const D3DResource* pResource) {
 
 }  // namespace opengl
 
-#endif  // TT_PLATFORM_DESKTOP
+#endif  // TT_PLATFORM_DESKTOP || TT_PLATFORM_PS5

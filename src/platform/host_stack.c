@@ -45,6 +45,11 @@ enum {
     kGuardSize = 0x4000,            /* at the low end: a stack that is too small ends the program */
     kUsualSize = 0x200000,
     kMainSize = 0x800000,
+#if TT_PLATFORM_PS5
+    kLeastSize = 0x200000,          /* OpenGL compiles shaders on the thread that draws */
+#else
+    kLeastSize = 0,
+#endif
 };
 
 typedef struct Thread {
@@ -132,7 +137,7 @@ bool hostStack_StartThread(size_t stackSize, void* (*run)(void*), void* argument
     pthread_mutex_lock(&s_mutex);
     DeleteFinished();
     const size_t size = stackSize != 0 ? stackSize : kUsualSize;
-    Thread* const thread = Start(size, run, argument);
+    Thread* const thread = Start(size > kLeastSize ? size : kLeastSize, run, argument);
     if (thread != NULL) {
         thread->m_pNext = s_threads;
         s_threads = thread;

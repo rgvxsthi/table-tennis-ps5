@@ -10,6 +10,7 @@
 #include "kernel_object.h"
 #include "platform/host_assets.h"
 #include "platform/host_files.h"
+#include "platform/platform.h"
 #include "platform/stand_in_objects.h"
 
 #include <dirent.h>
@@ -22,6 +23,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 enum { kMaxPath = 1024, kMaxPattern = 256 };
@@ -518,7 +520,17 @@ static NTSTATUS SetBasicInformation(const HostFile* file, const FILE_BASIC_INFOR
             { .tv_sec = (time_t)((written - kUnixEpoch) / 10000000),
               .tv_nsec = (long)((written - kUnixEpoch) % 10000000 * 100) },
         };
-        if (utimensat(AT_FDCWD, file->m_path, times, 0) != 0) {
+#if TT_PLATFORM_PS5
+        // The console's library has no utimensat.
+        const struct timeval shortTimes[2] = {
+            { .tv_sec = times[0].tv_sec, .tv_usec = times[0].tv_nsec / 1000 },
+            { .tv_sec = times[1].tv_sec, .tv_usec = times[1].tv_nsec / 1000 },
+        };
+        const int result = utimes(file->m_path, shortTimes);
+#else
+        const int result = utimensat(AT_FDCWD, file->m_path, times, 0);
+#endif
+        if (result != 0) {
             return StatusFromErrno();
         }
     }

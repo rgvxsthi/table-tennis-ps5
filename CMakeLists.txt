@@ -31,15 +31,17 @@ else()
 endif()
 
 # Find required packages
-if(NOT APPLE)
+if(NOT APPLE AND NOT TT_PS5)
     find_package(SDL2 REQUIRED)
     find_package(OpenGL REQUIRED)
     find_package(GLEW REQUIRED)
 endif()
-find_package(ZLIB REQUIRED)
+if(NOT TT_PS5)      # there it is in one of the folders that tools/ps5/build.sh gives
+    find_package(ZLIB REQUIRED)
+endif()
 
 # The program has to be at a fixed low address, see include/platform/host_address.h
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT TT_PS5)
     if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         message(FATAL_ERROR "The Linux build needs Clang and libc++: cmake -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++")
     endif()
@@ -49,7 +51,9 @@ if(UNIX AND NOT APPLE)
 endif()
 
 # Include directories
-if(NOT APPLE)
+if(TT_PS5)
+    include_directories(SYSTEM ${TT_PS5_OPENGL}/include ${TT_PS5_ZLIB}/include)
+elseif(NOT APPLE)
     include_directories(${SDL2_INCLUDE_DIRS} ${OPENGL_INCLUDE_DIRS} ${GLEW_INCLUDE_DIRS})
 endif()
 include_directories(include src)
@@ -990,6 +994,25 @@ if(APPLE)
         DEPENDS src/platform/apple/fonts/SquadaOne-Regular.ttf src/platform/apple/fonts/Urbanist.ttf)
     set_source_files_properties(src/platform/apple/installer_art.mm PROPERTIES
         INCLUDE_DIRECTORIES ${CMAKE_BINARY_DIR}/generated OBJECT_DEPENDS "${TT_FONTS}")
+elseif(TT_PS5)
+    list(APPEND SOURCES
+        src/platform/desktop/host_achievements.c
+        src/platform/desktop/host_http.c
+        src/platform/desktop/host_movies.cpp
+        src/platform/ps5/app_files.cpp
+        src/platform/ps5/host_folders.c
+        src/platform/ps5/host_audio.c
+        src/platform/ps5/host_crash.c
+        src/platform/ps5/host_exit.c
+        src/platform/ps5/host_files.c
+        src/platform/ps5/host_input.cpp
+        src/platform/ps5/host_screens.c
+        src/platform/ps5/host_window.cpp
+        src/platform/opengl/gl_renderer.cpp
+        src/platform/opengl/gl_textures.cpp
+        src/platform/opengl/glsl_translator.cpp
+        tools/XenosRecomp/XenosRecomp/shader_recompiler.cpp
+    )
 else()
     list(APPEND SOURCES
         src/platform/desktop/host_achievements.c
@@ -1012,6 +1035,8 @@ endif()
 
 if(APPLE)
     set(TT_LAYOUT_KIND ${TT_APPLE_KIND})
+elseif(TT_PS5)
+    set(TT_LAYOUT_KIND ps5)
 else()
     set(TT_LAYOUT_KIND linux)
 endif()
@@ -1067,6 +1092,24 @@ if(NOT MSVC)
     else()
         set_property(SOURCE ${TT_GAME_CODE} APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Release>:-O2>")
     endif()
+endif()
+
+# The log of the original is an empty function. Only this file knows about the option.
+option(TT_DEBUG_LOG "Print what the game passes to rage_DebugLog" OFF)
+if(TT_DEBUG_LOG)
+    set_property(SOURCE src/rage/core/rage_core_utils.cpp APPEND PROPERTY COMPILE_DEFINITIONS TT_DEBUG_LOG)
+endif()
+
+# For the PlayStation 5 only the objects are made here. The program is linked by tools/ps5/build.sh, which has the linker
+# script of a native app and turns the result into the console's format.
+if(TT_PS5)
+    set_property(SOURCE src/platform/host_xma.c src/platform/desktop/host_movies.cpp
+        APPEND PROPERTY INCLUDE_DIRECTORIES ${TT_PS5_FFMPEG}/include)
+    set_property(SOURCE src/platform/host_xma.c APPEND PROPERTY COMPILE_DEFINITIONS TT_HAS_LIBAVCODEC=1)
+    set_property(SOURCE src/platform/desktop/host_movies.cpp APPEND PROPERTY COMPILE_DEFINITIONS TT_HAS_LIBAVFORMAT=1)
+    add_library(tt_ps5 STATIC ${SOURCES})
+    target_link_libraries(tt_ps5 tt_library_code)
+    return()
 endif()
 
 # Create executable
@@ -1264,12 +1307,6 @@ else()
     message(STATUS "SDL2 version: ${SDL2_VERSION}")
     message(STATUS "OpenGL found: ${OPENGL_FOUND}")
     message(STATUS "GLEW found: ${GLEW_FOUND}")
-endif()
-
-# The log of the original is an empty function. Only this file knows about the option.
-option(TT_DEBUG_LOG "Print what the game passes to rage_DebugLog" OFF)
-if(TT_DEBUG_LOG)
-    set_property(SOURCE src/rage/core/rage_core_utils.cpp APPEND PROPERTY COMPILE_DEFINITIONS TT_DEBUG_LOG)
 endif()
 
 # Optional focused regressions; also configurable directly from tools/tests. That folder is not in the public repository.

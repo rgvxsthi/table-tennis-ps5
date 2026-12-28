@@ -9,7 +9,8 @@
  *   - macOS loads a program at 0x100000000 plus a small random offset. Its globals, functions and
  *     stacks are in the range that begins there, and src/platform/host_heap.c takes the memory for
  *     the game's heap from the same range.
- *   - Elsewhere the range begins at 0; the program has to be linked at a fixed low address (-no-pie).
+ *   - The PlayStation 5 loads an app below 4 GB, so there the range begins at 0.
+ *   - Elsewhere the range begins at 0 too; the program has to be linked at a fixed low address (-no-pie).
  *
  * HostAddress stops the program if a pointer is outside the range, so a wrong address is never stored.
  * In the build for the original processor both functions only convert the type.

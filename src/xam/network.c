@@ -10,6 +10,7 @@
 #include "xam/network.h"
 
 #include "live/console_network.h"
+#include "platform/platform.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -142,7 +143,14 @@ int NetDll_ioctlsocket(int caller, int32_t s, int32_t command, uint32_t* argumen
     switch ((uint32_t)command) {
     case 0x8004667Eu:                   /* FIONBIO: do not wait */
         value = *argument != 0;
+#if TT_PLATFORM_PS5
+        {
+            enum { kNonBlocking = 0x1200 };     /* SO_NBIO; FIONBIO is refused */
+            result = setsockopt(s, SOL_SOCKET, kNonBlocking, &value, sizeof(value));
+        }
+#else
         result = ioctl(s, FIONBIO, &value);
+#endif
         if (result != 0) {
             fprintf(stderr, "[host] a socket cannot be made non-blocking: %s\n", strerror(errno));
         }
@@ -283,6 +291,9 @@ int NetDll_recvfrom(int caller, int32_t s, void* buffer, int32_t length, int32_t
     (void)caller;
 
     struct sockaddr_in host = {0};
+#if TT_PLATFORM_PS5
+    flags |= MSG_DONTWAIT;              /* the game never waits here, and the option of the socket may have no effect */
+#endif
     const int received = ConsoleNetwork_Receive(s, buffer, length, flags, &host);
     if (received >= 0) {
         FromHostAddress(&host, from, fromLength);
