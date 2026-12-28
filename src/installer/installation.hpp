@@ -56,7 +56,7 @@ enum class InstallState {
     kReady,
 };
 /** Fast: looks at the maps, not at every file. `hasShaders`: the shaders are there in another way. */
-InstallState GetInstallState(const InstallPlace& place, bool hasShaders);
+InstallState GetInstallState(const InstallPlace& place, bool hasShaders, const char** pReason = nullptr);
 
 enum class InstallStep { kArchives, kSounds, kMovies, kShaders, kFinish, kMods };
 struct InstallProgress {

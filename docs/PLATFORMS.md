@@ -30,7 +30,7 @@ The code of the game is written for the Xbox 360 and stays as the original has i
 |-|-|-|-|-|
 |`host_renderer.hpp`|drawing, used by `d3d_device.cpp`|Metal|same code, not tested|OpenGL 4.5|
 |`host_window.hpp`|window, events, end of a frame|AppKit with a Metal layer|UIKit, not tested|SDL2 with OpenGL|
-|`host_installer.h`|brings the files of the game onto the computer|the installer|same code, not tested on a device|nothing|
+|`host_installer.h`|brings the files of the game onto the computer|the installer|same code, not tested on a device|PlayStation 5: the installer, see [PS5.md](PS5.md#bring-your-copy-of-the-game); others: only with `TT_INSTALLER`|
 |`host_audio.h`|sound output for the game's mixer|AVAudioEngine|same code, not tested|SDL2|
 |`host_xma.h`|decoder for the sounds|libavcodec|no decoder yet|libavcodec|
 |`host_input.h`|controllers, keyboard|GameController, CoreHaptics|the same and controls on the screen|SDL2|
@@ -87,6 +87,7 @@ On Apple's systems the program reads only files that were converted ahead of tim
 |`TT_GAME_PATH`|folder with the files of the disc|
 |`TT_DATA_PATH`|the folder of the installed game, in place of the one of the system|
 |`TT_CONVERTED_PATH`|folder with the converted archives, `converted/assets` if it is not set|
+|`TT_INSTALLER`|a folder that stands for the drives of a console, to try its installer on Linux: `data`, and `usb0` to `usb7`. `TT_BUTTONS` counts the pictures of the installer and those of the game each from 1|
 |`TT_CACHE_PATH`|folder for everything the program writes; settings and saved games are in its folder `saved`|
 |`TT_SERVER`, `TT_GAMERTAG`, `TT_PASSWORD`|signs in to an online service at the start, see [ONLINE.md](ONLINE.md)|
 |`TT_PLAYERS`|players who sign in and out at certain pictures, without a server; for checks of the menus: `1500:Anna,2000:-,ask:Zoe`; `-` is nobody, `ask` is who comes out of the sign-in screen|

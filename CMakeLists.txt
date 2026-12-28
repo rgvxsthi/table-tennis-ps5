@@ -895,6 +895,7 @@ set(TT_INSTALLER_SOURCES
     src/installer/byte_source.cpp
     src/installer/class_tables.cpp
     src/installer/disc_image.cpp
+    src/installer/game_search.cpp
     src/installer/game_source.cpp
     src/installer/installation.cpp
     src/installer/mods.cpp
@@ -1010,18 +1011,22 @@ elseif(TT_PS5)
         src/platform/ps5/host_exit.c
         src/platform/ps5/host_files.c
         src/platform/ps5/host_input.cpp
+        src/platform/ps5/host_installer.cpp
         src/platform/ps5/host_pad.cpp
         src/platform/ps5/host_screens.c
         src/platform/ps5/host_window.cpp
         src/platform/ps5/pad_game.cpp
+        src/platform/installer_pages.cpp
+        src/platform/installer_run.cpp
         src/platform/opengl/gl_effects.cpp
         src/platform/opengl/gl_hd_textures.cpp
+        src/platform/opengl/gl_installer_view.cpp
         src/platform/opengl/gl_overlay.cpp
         src/platform/opengl/gl_renderer.cpp
         src/platform/opengl/gl_textures.cpp
         src/platform/opengl/glsl_translator.cpp
         src/platform/opengl/stroke_font.cpp
-        tools/XenosRecomp/XenosRecomp/shader_recompiler.cpp
+        ${TT_INSTALLER_SOURCES}
     )
 else()
     list(APPEND SOURCES
@@ -1031,19 +1036,22 @@ else()
         src/platform/desktop/host_files.c
         src/platform/desktop/host_http.c
         src/platform/desktop/host_input_sdl.cpp
-        src/platform/desktop/host_installer.c
+        src/platform/desktop/host_installer.cpp
         src/platform/desktop/host_microphone_sdl.c
         src/platform/desktop/host_movies.cpp
         src/platform/desktop/host_screens.c
         src/platform/desktop/host_window.cpp
+        src/platform/installer_pages.cpp
+        src/platform/installer_run.cpp
         src/platform/opengl/gl_effects.cpp
         src/platform/opengl/gl_hd_textures.cpp
+        src/platform/opengl/gl_installer_view.cpp
         src/platform/opengl/gl_overlay.cpp
         src/platform/opengl/gl_renderer.cpp
         src/platform/opengl/gl_textures.cpp
         src/platform/opengl/glsl_translator.cpp
         src/platform/opengl/stroke_font.cpp
-        tools/XenosRecomp/XenosRecomp/shader_recompiler.cpp
+        ${TT_INSTALLER_SOURCES}
     )
 endif()
 
