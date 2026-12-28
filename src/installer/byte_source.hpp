@@ -9,16 +9,22 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <memory>
-#include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace installer {
 
-/** A file that is not as it should be, or a disk that is full. The text is for the log. */
-class Error : public std::runtime_error {
+/** A file that is not as it should be, or a disk that is full. The text is for the log. This is not a std::runtime_error: on
+ *  Linux the library would free its text with free(), and here it comes from host_new.cpp. */
+class Error : public std::exception {
 public:
-    using std::runtime_error::runtime_error;
+    explicit Error(std::string text) : m_text(std::move(text)) {}
+    const char* what() const noexcept override { return m_text.c_str(); }
+
+private:
+    std::string m_text;
 };
 
 /** Memory for whole files. It comes from malloc and not from the heap of the game, which is small. */

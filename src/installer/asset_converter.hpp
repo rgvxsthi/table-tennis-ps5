@@ -30,7 +30,7 @@ struct ArchiveFile {
     Buffer Read() const;
 };
 /** All files of an archive and of those in it. `path` is that of the archive. */
-std::vector<ArchiveFile> ListArchive(const SourcePtr& source, const std::string& path);
+std::vector<ArchiveFile> ListArchive(const SourcePtr& source, const std::string& path, int depth = 0);
 
 struct ConvertOptions {
     int m_threads = 1;                                          // each needs up to 200 MB

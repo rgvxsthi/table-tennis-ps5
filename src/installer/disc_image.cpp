@@ -27,7 +27,8 @@ constexpr uint64_t kPartitions[] = {
 };
 constexpr uint8_t kIsFolder = 1 << 4;
 constexpr size_t kEntrySize = 14;
-constexpr size_t kLargestFolder = 16 << 20;
+constexpr size_t kLargestFolder = 1 << 20;     // the places in it do not reach further than 256 KB
+constexpr size_t kMostEntries = 100000;
 constexpr int kDeepest = 32;
 
 struct Volume {
@@ -52,12 +53,18 @@ bool FindVolume(const ByteSource& image, Volume& volume) {
     return false;
 }
 
+struct Listing {
+    std::vector<DiscFile> m_files;
+    std::set<uint32_t>    m_folders;    // their first sectors: in a damaged image a folder can hold itself
+    size_t                m_count = 0;  // of files and folders
+};
+
 void ListFolder(const ByteSource& image, uint64_t start, uint32_t sector, uint32_t size, const std::string& prefix, int depth,
-                std::vector<DiscFile>& files) {
+                Listing& listing) {
     if (size == 0) {
         return;
     }
-    if (depth > kDeepest || size > kLargestFolder) {
+    if (depth > kDeepest || size > kLargestFolder || !listing.m_folders.insert(sector).second) {
         throw Error("the folders of the disc image are damaged");
     }
     const Buffer table = image.ReadPart(start + sector * kSector, size);
@@ -66,7 +73,7 @@ void ListFolder(const ByteSource& image, uint64_t start, uint32_t sector, uint32
     while (!waiting.empty()) {
         const size_t at = waiting.back();
         waiting.pop_back();
-        if (at + kEntrySize > size || !seen.insert(at).second) {
+        if (at + kEntrySize > size || !seen.insert(at).second || ++listing.m_count > kMostEntries) {
             throw Error("the folders of the disc image are damaged");
         }
         const uint8_t* const p = table.Data() + at;
@@ -91,9 +98,9 @@ void ListFolder(const ByteSource& image, uint64_t start, uint32_t sector, uint32
         const uint32_t first = ReadLittle32(p + 4);
         const uint32_t bytes = ReadLittle32(p + 8);
         if ((p[12] & kIsFolder) != 0) {
-            ListFolder(image, start, first, bytes, prefix + name + "/", depth + 1, files);
+            ListFolder(image, start, first, bytes, prefix + name + "/", depth + 1, listing);
         } else {
-            files.push_back({prefix + name, start + first * kSector, bytes});
+            listing.m_files.push_back({prefix + name, start + first * kSector, bytes});
         }
     }
 }
@@ -110,9 +117,9 @@ std::vector<DiscFile> ListDiscImage(const ByteSource& image) {
     if (!FindVolume(image, volume)) {
         throw Error("this is not an image of an Xbox 360 disc");
     }
-    std::vector<DiscFile> files;
-    ListFolder(image, volume.m_start, volume.m_rootSector, volume.m_rootSize, "", 0, files);
-    return files;
+    Listing listing;
+    ListFolder(image, volume.m_start, volume.m_rootSector, volume.m_rootSize, "", 0, listing);
+    return std::move(listing.m_files);
 }
 
 }  // namespace installer
