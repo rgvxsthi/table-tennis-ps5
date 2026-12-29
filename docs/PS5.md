@@ -93,6 +93,7 @@ The app looks for a folder `tabletennis` with a finished installation: first whe
             hd/                     only for the setting "HD textures", see HD.md
                 index.bin
                 textures.bin
+                movies/         only for the setting "HD videos", see the same file
 
 /data/homebrew/PPSA99706/           the app
     eboot.bin

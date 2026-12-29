@@ -38,6 +38,7 @@ constexpr Line kLines[] = {
     {HOST_SETTING_SHARPENING, true, "Sharpness", {"Off", "Low", "High"}},
     {HOST_SETTING_UPSCALER, true, "Upscaling", {"Smooth", "Sharp (FSR)"}},
     {HOST_SETTING_HD_TEXTURES, true, "HD textures", {"Off", "On"}, "/hd/index.bin"},
+    {HOST_SETTING_HD_MOVIES, true, "HD videos", {"Off", "On"}},
     {HOST_SETTING_MOTION_BLUR, true, "Motion blur", {"Off", "On"}},
     {HOST_SETTING_VIBRATION, kIsPs5, "Vibration", {"Off", "Original", "Fine"}},
     {HOST_SETTING_LIGHT_BAR, kIsPs5, "Light bar", {"Off", "On"}},

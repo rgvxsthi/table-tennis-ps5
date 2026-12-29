@@ -35,6 +35,7 @@ constexpr Setting kSettings[HOST_SETTING_COUNT] = {
     {"sharpening", 3, 0},
     {"upscaler", 2, 0},
     {"hd_textures", 2, 0},
+    {"hd_movies", 2, 0},
     {"vibration", 3, TT_PLATFORM_PS5 ? 2 : 1},
     {"light_bar", 2, 1},
     {"pad_speaker", 4, 2},
