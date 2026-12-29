@@ -34,6 +34,7 @@ static StoppingCues s_stoppingCues;  // @ 0x826197F8
 #if !TT_PLATFORM_XBOX360
 static xaudVoice* s_pController;    // the sound that starts now is also heard there; null for nearly all
 static float s_controllerVolume;
+static xaudVoice* s_pInstead;       // null, or where its other outputs go, because only the controller may play it
 #endif
 
 static constexpr int32_t kOutOfMemory = static_cast<int32_t>(0x8007000E);
@@ -226,7 +227,7 @@ void xact2Sound::Play(int32_t bank, int32_t cue, int32_t volume, int32_t reverbV
 
     m_hasEffect = m_effect != kXact2NoEffect;
 #if !TT_PLATFORM_XBOX360
-    s_pController = hostEvents_TakeControllerVoice(bank, cue, &s_controllerVolume);
+    s_pController = hostEvents_TakeControllerVoice(bank, cue, &s_controllerVolume, &s_pInstead);
 #endif
     SetOutputs(m_hasEffect, useGlobalEffects);
     m_volume = audLevelFromDriver(volume);
@@ -322,11 +323,19 @@ void xact2Sound::SetOutputs(bool hasEffect, bool useGlobalEffects) {
     std::memset(&m_outputs, 0, sizeof(m_outputs));
     m_outputs.m_count = hasEffect ? 3 : 2;
 #if !TT_PLATFORM_XBOX360
-    static xaudChannelMapEntry s_controllerEntry = {0, 0, 1.0f};
-    static constexpr xaudChannelMap kControllerMap = {1, &s_controllerEntry};
+    xaudChannelMapEntry aControllerEntries[2] = {{0, 0, s_controllerVolume}, {1, 0, s_controllerVolume}};
+    xaudChannelMap controllerMap = {1, aControllerEntries};
     if (s_pController != nullptr) {     // after the others, whose numbers the functions below use
-        s_controllerEntry.m_volume = s_controllerVolume;
-        aOutputs[m_outputs.m_count++] = {s_pController, &kControllerMap};
+        for (uint32_t i = 0; i < m_outputs.m_count && s_pInstead != nullptr; ++i) {
+            aOutputs[i].m_pVoice = s_pInstead;
+        }
+        xactCueProperties properties;
+        m_pCue->GetProperties(&properties);
+        if (properties.m_channelCount == 2) {       // the controller has one channel, half of each side
+            controllerMap.m_count = 2;
+            aControllerEntries[0].m_volume = aControllerEntries[1].m_volume = 0.5f * s_controllerVolume;
+        }
+        aOutputs[m_outputs.m_count++] = {s_pController, &controllerMap};
     }
 #endif
     m_outputs.m_pOutputs = aOutputs;

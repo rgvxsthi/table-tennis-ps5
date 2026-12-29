@@ -42,12 +42,19 @@ constexpr float kTickPause = 0.3f;      // the ball can touch the net several ti
 constexpr float kHeartStrength = 0.22f, kHeartSecondStrength = 0.14f;
 constexpr float kHeartLength = 0.035f, kHeartFrequency = 55.0f;
 constexpr float kHeartPeriod = 1.1f, kHeartSecondDelay = 0.26f;
+// While the game plays its own sound of the heart: the time between its beats, and the one before its first.
+constexpr float kHeartSoundPeriod = 0.894f, kHeartSoundStart = 0.15f;
 // The game's own vibration, when the actuators play it.
 constexpr float kMotorLevel = 0.5f;
 constexpr float kMotorLowFrequency = 70.0f, kMotorHighFrequency = 160.0f;
-// The speaker. The two sounds are the game's own ones, and these are their parts of the whole.
+// The speaker. The sounds are the game's own ones, and these are their volumes.
 constexpr float kSpeakerVolumes[] = {0.0f, 0.25f, 0.5f, 1.0f};     // off, low, medium, high
-constexpr float kHitSoundVolume = 1.0f, kRallySoundVolume = 0.6f;
+// Without them the paddle reaches 0.18 to 0.3 in its loudest 50 ms, the umpire 0.15 to 0.3, the long rally 0.09, the meter 0.05 to
+// 0.08, the net 0.12 to 0.2, and the two of the stance only 0.03 and 0.01. The hit is meant to stay the clearest.
+constexpr float kHitSoundVolume = 1.0f, kRallySoundVolume = 1.0f, kMeterSoundVolume = 2.0f, kStanceSoundVolume = 5.0f;
+constexpr float kNetSoundVolume = 0.8f, kHeartSoundVolume = 1.0f, kUmpireSoundVolume = 0.6f;
+// Nearly all of the heart is below 150 Hz, where the speaker is silent. These overtones have the same beats.
+constexpr float kHeartOvertones = 2.5f, kHeartOvertoneHighest = 2000.0f;
 // The light bar, from 0 to 255.
 constexpr Color kMenuColor = {70, 70, 70};
 constexpr float kShirtBrightest = 230.0f, kShirtDarkest = 80.0f;
@@ -183,20 +190,25 @@ public:
         return true;
     }
 
+    /** The game's sound of the heart begins now. */
+    void StartHeart() { m_heartFrame = -static_cast<int32_t>(tuning::kHeartSoundStart * kSampleRate); }
+
     void Stop() { *this = {}; }
 
-    void Fill(int16_t (&samples)[2 * kBlockFrames], uint8_t lowMotor, uint8_t highMotor, bool hasHeartbeat) {
+    /** heartPeriod: in seconds, 0 for no heartbeat */
+    void Fill(int16_t (&samples)[2 * kBlockFrames], uint8_t lowMotor, uint8_t highMotor, float heartPeriod) {
         constexpr float kMotorSteps[2] = {kTurn * tuning::kMotorLowFrequency / kSampleRate,
                                           kTurn * tuning::kMotorHighFrequency / kSampleRate};
         constexpr float kGlide = 1.0f / 240;    // 5 ms, so that a motor starts and stops without a click
         const float wanted[2] = {lowMotor / 255.0f * tuning::kMotorLevel, highMotor / 255.0f * tuning::kMotorLevel};
         m_framesToTick -= std::min<int32_t>(m_framesToTick, kBlockFrames);
-        if (!hasHeartbeat) {
-            m_heartFrame = 0;
+        if (heartPeriod == 0.0f) {
+            m_heartFrame = std::min(m_heartFrame, 0);
         }
+        const auto period = static_cast<int32_t>(heartPeriod * kSampleRate);
         for (uint32_t i = 0; i < kBlockFrames; ++i) {
-            if (hasHeartbeat) {
-                Beat();
+            if (period > 0 || m_heartFrame < 0) {
+                Beat(period);
             }
             const float pulses = m_hit.Next() + m_tick.Next() + m_heart.Next();
             for (uint32_t side = 0; side < 2; ++side) {
@@ -209,22 +221,137 @@ public:
     }
 
 private:
-    void Beat() {
-        constexpr auto kPeriod = static_cast<uint32_t>(tuning::kHeartPeriod * kSampleRate);
-        constexpr auto kSecond = static_cast<uint32_t>(tuning::kHeartSecondDelay * kSampleRate);
-        if (m_heartFrame == 0 || m_heartFrame == kSecond) {
+    void Beat(int32_t period) {
+        constexpr auto kSecond = static_cast<int32_t>(tuning::kHeartSecondDelay * kSampleRate);
+        if (period > 0 && (m_heartFrame == 0 || m_heartFrame == kSecond)) {
             m_heart = Pulse(m_heartFrame == 0 ? tuning::kHeartStrength : tuning::kHeartSecondStrength, tuning::kHeartLength,
                             tuning::kHeartFrequency);
         }
-        m_heartFrame = (m_heartFrame + 1) % kPeriod;
+        ++m_heartFrame;
+        if (m_heartFrame > 0 && m_heartFrame >= period) {
+            m_heartFrame = 0;
+        }
     }
 
     static float Turn(float phase) { return phase >= kTurn ? phase - kTurn : phase; }
 
     Pulse    m_hit, m_tick, m_heart;
     int32_t  m_framesToTick = 0;
-    uint32_t m_heartFrame = 0;
+    int32_t  m_heartFrame = 0;      // below 0: the first beat is still to come
     float    m_motorLevels[2] = {}, m_motorPhases[2] = {};
+};
+
+// ── which sounds go to which controllers ────────────────────────────────────
+
+enum SoundKind { kHitSound, kRallySound, kMeterSound, kStanceSound, kNetSound, kHeartSound, kUmpireSound, kSoundKindCount };
+constexpr const char* kSoundNames[kSoundKindCount] = {"the hit", "the long rally", "the focus meter", "the serve stance",
+                                                      "the net", "the heart", "the umpire"};
+
+constexpr float kSoundVolumes[kSoundKindCount] = {tuning::kHitSoundVolume, tuning::kRallySoundVolume, tuning::kMeterSoundVolume,
+                                                  tuning::kStanceSoundVolume, tuning::kNetSoundVolume, tuning::kHeartSoundVolume,
+                                                  tuning::kUmpireSoundVolume};
+
+/** The numbers of a sound in the game's sound engine. */
+struct Sound {
+    static constexpr int32_t kAny = -1;     // each sound of the bank
+
+    int32_t m_bank = -1, m_number = kAny;
+};
+
+/** Who plays in this moment. */
+struct Players {
+    int  m_controllers[2] = {-1, -1};   // of each player; -1 for the computer and for somebody in the network
+    int  m_server = 0;
+    bool m_isPlaying = false;           // not in a menu and not in a replay
+};
+
+/** The controllers that play a sound, one bit for each. player: whose sound it is, if it belongs to one */
+inline uint32_t GetListeners(SoundKind kind, int player, const Players& players) {
+    const auto getBit = [&](int index) {
+        const int controller = index == 0 || index == 1 ? players.m_controllers[index] : -1;
+        return controller >= 0 ? 1u << controller : 0u;
+    };
+    if (!players.m_isPlaying) {
+        return 0;
+    }
+    switch (kind) {
+    case kHitSound:
+    case kRallySound:
+    case kMeterSound:
+        return getBit(player);
+    case kStanceSound:
+        return getBit(players.m_server);
+    default:
+        return getBit(0) | getBit(1);
+    }
+}
+
+/**
+ * Recognises the sounds that start. Most of them have only one meaning, so their numbers are enough, however late they start.
+ * Both players share the sounds of the hits and of the long rally, so those are announced just before they start.
+ */
+class SoundRouter {
+public:
+    struct Route {
+        SoundKind m_kind;
+        uint32_t  m_controllers;    // 0: nobody hears it
+    };
+
+    void SetPlayers(const Players& players) { m_players = players; }
+
+    void Know(SoundKind kind, int player, const Sound& sound) {
+        if (sound.m_bank >= 0 && m_knownCount < kMostKnown) {
+            m_known[m_knownCount++] = {kind, player, sound};
+        }
+    }
+    void Forget() { m_knownCount = 0; }
+
+    /** Takes the place of the last one of this kind and player; the hits of both have one place. */
+    void Await(SoundKind kind, int player, const Sound& sound, uint64_t now) {
+        m_awaited[kind == kHitSound ? 0 : 1 + player] = {kind, sound, GetListeners(kind, player, m_players), now};
+    }
+
+    Route Take(const Sound& sound, uint64_t now) {
+        constexpr uint64_t kLongestWait = 200;      // older ones were never started, because nobody would have heard them
+        for (Awaited& awaited : m_awaited) {
+            if (awaited.m_controllers != 0 && IsSame(awaited.m_sound, sound)) {
+                const Route route = {awaited.m_kind, awaited.m_controllers};
+                awaited.m_controllers = 0;
+                if (now - awaited.m_time <= kLongestWait) {
+                    return route;
+                }
+            }
+        }
+        for (int i = 0; i < m_knownCount; ++i) {
+            if (IsSame(m_known[i].m_sound, sound)) {
+                return {m_known[i].m_kind, GetListeners(m_known[i].m_kind, m_known[i].m_player, m_players)};
+            }
+        }
+        return {kHitSound, 0};
+    }
+
+private:
+    static constexpr int kMostKnown = 16;
+    struct Known {
+        SoundKind m_kind;
+        int       m_player;
+        Sound     m_sound;
+    };
+    struct Awaited {
+        SoundKind m_kind = kHitSound;
+        Sound     m_sound;
+        uint32_t  m_controllers = 0;
+        uint64_t  m_time = 0;
+    };
+
+    static bool IsSame(const Sound& wanted, const Sound& sound) {
+        return wanted.m_bank == sound.m_bank && (wanted.m_number == Sound::kAny || wanted.m_number == sound.m_number);
+    }
+
+    Players m_players;
+    Known   m_known[kMostKnown] = {};
+    int     m_knownCount = 0;
+    Awaited m_awaited[3];
 };
 
 // ── speaker ─────────────────────────────────────────────────────────────────
@@ -232,11 +359,13 @@ private:
 /** From the thread of the mixer to that of the controller's sound. One thread writes, one reads. */
 class SoundRing {
 public:
-    /** Leaves out silence. What finds no room is lost. */
+    /** Leaves out silence, but not a pause between two words, which would be a gap. What finds no room is lost. */
     void Write(const float* samples, uint32_t count) {
+        constexpr uint32_t kLongestPause = 40;      // blocks, 0.2 seconds
         const bool isSilent = std::all_of(samples, samples + count, [](float sample) { return std::fabs(sample) < 0.0001f; });
         const uint32_t written = m_written.load(std::memory_order_relaxed);
-        if (isSilent || written - m_read.load(std::memory_order_acquire) + count > kSize) {
+        m_silentWrites = isSilent ? std::min(m_silentWrites + 1, kLongestPause) : 0;
+        if (m_silentWrites == kLongestPause || written - m_read.load(std::memory_order_acquire) + count > kSize) {
             return;
         }
         for (uint32_t i = 0; i < count; ++i) {
@@ -301,6 +430,7 @@ private:
     float                 m_samples[kSize];
     std::atomic<uint32_t> m_written{0};
     std::atomic<uint32_t> m_read{0};
+    uint32_t              m_silentWrites = 1000;    // since the last sound, only for the writer
     // Only for the reader.
     bool                  m_isRunning = false;
     uint32_t              m_neededBlocks = 2;
@@ -314,6 +444,23 @@ inline float GetSpeakerVolume(int value, int valueCount) {
     constexpr int kMedium = 2, kHigh = 3;
     return tuning::kSpeakerVolumes[value <= 0 ? 0 : valueCount == 2 ? kMedium : std::min(value, kHigh)];
 }
+
+/** Adds overtones to a deep sound. The ear takes them for the deep tone itself, also when that one is missing. */
+class Overtones {
+public:
+    float Next(float input) {
+        const float decay = 1.0f - 1.0f / (0.02f * kSampleRate);
+        constexpr float kSmoothing = kTurn * tuning::kHeartOvertoneHighest / kSampleRate;
+        constexpr float kSteepness = 10.0f;
+        m_level = std::max(std::fabs(input), m_level * decay);      // a loud beat stays louder than a weak one
+        const float edged = m_level > 0.00001f ? m_level * std::tanh(kSteepness * input / m_level) : 0.0f;
+        m_edged += (edged - m_edged) * kSmoothing;
+        return input + tuning::kHeartOvertones * m_edged;
+    }
+
+private:
+    float m_level = 0.0f, m_edged = 0.0f;
+};
 
 /** Without the low sounds that the small speaker cannot play. */
 class SpeakerFilter {

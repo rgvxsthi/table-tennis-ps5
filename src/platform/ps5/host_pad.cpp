@@ -31,7 +31,7 @@ enum Feature { kLightBar, kMotors, kActuators, kSpeaker, kFeatureCount };
 constexpr const char* kFeatureNames[kFeatureCount] = {"light bar", "vibration", "fine vibration", "speaker"};
 
 constexpr int     kFineVibration = 2;   // of HOST_SETTING_VIBRATION
-constexpr uint32_t kIsPlaying = 1u << 24, kHasHeartbeat = 1u << 25, kHasRallyLight = 1u << 26;      // of Pad::m_game
+constexpr uint32_t kIsPlaying = 1u << 24, kHasRallyLight = 1u << 25;      // of Pad::m_game
 
 struct Motors {
     uint8_t m_low, m_high;
@@ -59,8 +59,9 @@ struct Pad {
     std::atomic<uint32_t> m_input{0};   // see GetInput
     std::atomic<uint32_t> m_game{0};    // the colour, and flags like kIsPlaying
     std::atomic<uint32_t> m_motors{0};  // the low 16 bits; above them the number of the change, because the game repeats itself
+    std::atomic<float>    m_heartPeriod{0.0f};
     std::atomic<float>    m_hitSpeed{0.0f};     // of a hit that was not played yet
-    std::atomic<bool>     m_hasTick{false}, m_hasFlash{false};
+    std::atomic<bool>     m_hasTick{false}, m_hasFlash{false}, m_hasHeartStart{false};
     padLogic::SoundRing   m_sound;
 };
 
@@ -384,10 +385,13 @@ void* RunSound(void* argument) {
             if (hasTick && isPlaying && outputs.m_vibration.Tick()) {
                 std::fprintf(stderr, "[pad] controller %d: a tick\n", index);
             }
+            if (pad.m_hasHeartStart.exchange(false, std::memory_order_relaxed)) {
+                outputs.m_vibration.StartHeart();
+            }
             const uint32_t motors = pad.m_motors.load(std::memory_order_relaxed);
             auto& samples = outputs.m_actuatorSamples[outputs.m_buffer];
             outputs.m_vibration.Fill(samples, static_cast<uint8_t>(motors), static_cast<uint8_t>(motors >> 8),
-                                     isPlaying && (game & kHasHeartbeat) != 0);
+                                     isPlaying ? pad.m_heartPeriod.load(std::memory_order_relaxed) : 0.0f);
             Play(pad, outputs, kActuators, outputs.m_actuators, samples);
         }
         if (outputs.m_speaker >= 0) {
@@ -455,8 +459,9 @@ void hostPad_SetInput(int index, bool isConnected, bool isUsed) {
 void hostPad_SetGame(int index, const hostPadGame& game) {
     s_pads[index].m_game.store(static_cast<uint32_t>(game.m_color.m_red) | static_cast<uint32_t>(game.m_color.m_green) << 8 |
                                static_cast<uint32_t>(game.m_color.m_blue) << 16 | (game.m_isPlaying ? kIsPlaying : 0) |
-                               (game.m_hasHeartbeat ? kHasHeartbeat : 0) | (game.m_hasRallyLight ? kHasRallyLight : 0),
+                               (game.m_hasRallyLight ? kHasRallyLight : 0),
                                std::memory_order_relaxed);
+    s_pads[index].m_heartPeriod.store(game.m_heartPeriod, std::memory_order_relaxed);
 }
 
 void hostPad_SetMotors(int index, uint8_t low, uint8_t high) {
@@ -471,6 +476,10 @@ void hostPad_Hit(int index, float speed) {
 
 void hostPad_Tick(int index) {
     s_pads[index].m_hasTick.store(true, std::memory_order_relaxed);
+}
+
+void hostPad_StartHeart(int index) {
+    s_pads[index].m_hasHeartStart.store(true, std::memory_order_relaxed);
 }
 
 void hostPad_Flash(int index) {

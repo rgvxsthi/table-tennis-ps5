@@ -22,10 +22,13 @@ struct xaudVoice;
 void hostEvents_BallMetPaddle(int player, float speed, const rage::audBankEntry* sound);
 /** Each message of the game, before the game's own sounds react to it. */
 void hostEvents_GameMessage(const pongMessage& message);
-/** For a sound that starts: the voice of a controller and how loud it is there, or null if no controller plays it. */
-rage::xaudVoice* hostEvents_TakeControllerVoice(int32_t bank, int32_t sound, float* volume);
+/**
+ * For a sound that starts: the voice of a controller and how loud it is there, or null if no controller plays it.
+ * instead: null, or for a sound that only a controller may play, a silent voice for its other outputs
+ */
+rage::xaudVoice* hostEvents_TakeControllerVoice(int32_t bank, int32_t sound, float* volume, rage::xaudVoice** instead);
 #else
 inline void hostEvents_BallMetPaddle(int, float, const rage::audBankEntry*) {}
 inline void hostEvents_GameMessage(const pongMessage&) {}
-inline rage::xaudVoice* hostEvents_TakeControllerVoice(int32_t, int32_t, float*) { return nullptr; }
+inline rage::xaudVoice* hostEvents_TakeControllerVoice(int32_t, int32_t, float*, rage::xaudVoice**) { return nullptr; }
 #endif

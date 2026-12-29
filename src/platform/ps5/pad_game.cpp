@@ -30,6 +30,7 @@
 #include "platform/host_events.hpp"
 #include "platform/host_input.h"
 #include "platform/host_mixer.hpp"
+#include "rage/audio/aud_bank.hpp"
 #include "rage/audio/aud_control_mgr.hpp"
 #include "rage/audio/aud_voice.hpp"
 
@@ -96,16 +97,9 @@ padLogic::Color GetShirtColor(int player) {
 
 // ── sounds for the speaker ──────────────────────────────────────────────────
 
-/** A sound that the game has asked for and the mixer has not started yet. */
-struct AwaitedSound {
-    int32_t  m_bank = 0, m_sound = 0;
-    int      m_controller = -1;     // -1: nothing is awaited
-    uint64_t m_time = 0;
-};
-enum { kHitSound, kRallySound, kAwaitedCount = kRallySound + kPlayerCount };   // each player has a rally sound of his own
-
-std::mutex   s_awaitedMutex;        // held for some instructions by the thread of the game and the one that starts sounds
-AwaitedSound s_awaited[kAwaitedCount];
+std::mutex            s_routerMutex;    // held for some instructions by the thread of the game and the one that starts sounds
+padLogic::SoundRouter s_router;
+int                   s_server = 0;     // who has taken the serve stance last
 
 uint64_t GetMilliseconds() {
     timespec now;
@@ -113,16 +107,64 @@ uint64_t GetMilliseconds() {
     return static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1000000;
 }
 
-void Await(int index, int controller, const rage::audBankEntry* sound) {
-    const std::lock_guard<std::mutex> lock(s_awaitedMutex);
-    AwaitedSound& awaited = s_awaited[index];
-    awaited.m_controller = -1;
-    if (controller >= 0 && sound != nullptr) {
-        awaited.m_bank = sound->m_bank;
-        awaited.m_sound = sound->m_sound;
-        awaited.m_controller = controller;
-        awaited.m_time = GetMilliseconds();
+padLogic::Players GetPlayers() {
+    padLogic::Players players;
+    for (int player = 0; player < kPlayerCount; ++player) {
+        players.m_controllers[player] = GetController(player);
+        players.m_isPlaying = players.m_isPlaying || players.m_controllers[player] >= 0;
     }
+    players.m_isPlaying = players.m_isPlaying && IsPlaying();
+    players.m_server = s_server;
+    return players;
+}
+
+padLogic::Sound GetSound(const rage::audBankEntry* entry) {
+    return entry != nullptr ? padLogic::Sound{entry->m_bank, entry->m_sound} : padLogic::Sound{};
+}
+
+void Await(padLogic::SoundKind kind, int player, const rage::audBankEntry* entry) {
+    const std::lock_guard<std::mutex> lock(s_routerMutex);
+    s_router.SetPlayers(GetPlayers());
+    s_router.Await(kind, player, GetSound(entry), GetMilliseconds());
+}
+
+/** The sounds with only one meaning. Their banks are loaded before the match starts and stay until its end. */
+void LearnSounds(const pongAudioManager& audio) {
+    static constexpr struct {
+        padLogic::SoundKind m_kind;
+        int                 m_player;
+        const char*         m_name;
+    } kSounds[] = {
+        {padLogic::kMeterSound, 0, "HUD:METER_LEVEL1_L"},   {padLogic::kMeterSound, 1, "HUD:METER_LEVEL1_R"},
+        {padLogic::kMeterSound, 0, "HUD:METER_LEVEL2_L"},   {padLogic::kMeterSound, 1, "HUD:METER_LEVEL2_R"},
+        {padLogic::kMeterSound, 0, "HUD:METER_FULL_L"},     {padLogic::kMeterSound, 1, "HUD:METER_FULL_R"},
+        {padLogic::kStanceSound, -1, "HUD:READY_STANCE_WHOOSH_IN"},
+        {padLogic::kStanceSound, -1, "HUD:READY_STANCE_WHOOSH_OUT"},
+        {padLogic::kHeartSound, -1, "HUD:HEARTBEAT_LP"},
+    };
+    const auto find = [](const char* name) { return GetSound(rage::g_pAudBankMgr->FindEntry(name)); };
+    s_router.Forget();
+    for (const auto& sound : kSounds) {
+        s_router.Know(sound.m_kind, sound.m_player, find(sound.m_name));
+    }
+    char netName[pongAudioManager::kBankNameSize + 16];
+    std::snprintf(netName, sizeof(netName), "%s:BALL_NET", audio.m_stageBankName);
+    s_router.Know(padLogic::kNetSound, -1, find(netName));
+    rage::audBank** const ppAnnouncer = rage::g_pAudBankMgr->m_banks.Find("ANNOUNCER");
+    s_router.Know(padLogic::kUmpireSound, -1, {ppAnnouncer != nullptr ? (*ppAnnouncer)->m_bank : -1, padLogic::Sound::kAny});
+}
+
+/** Once in each update of the game. */
+void UpdateRouter() {
+    static bool s_isInMatch = false;
+    const auto* const pAudio = static_cast<const pongAudioManager*>(g_pAudioManager);
+    const bool isInMatch = g_pShell != nullptr && g_pShell->m_bInMatch && pAudio != nullptr;
+    const std::lock_guard<std::mutex> lock(s_routerMutex);
+    if (isInMatch && !s_isInMatch) {
+        LearnSounds(*pAudio);
+    }
+    s_isInMatch = isInMatch;
+    s_router.SetPlayers(GetPlayers());
 }
 
 /**
@@ -132,9 +174,8 @@ void Await(int index, int controller, const rage::audBankEntry* sound) {
 void OnFocusLevel(int player, int level) {
     constexpr int kHighestLevel = 2;
     if (level == kHighestLevel && player >= 0 && g_pAudioEffectManager != nullptr) {
-        const int controller = GetController(player);
-        Await(kRallySound + player, controller, g_pAudioEffectManager->m_deepRallyTones[player].m_pEntry);
-        std::fprintf(stderr, "[pad] player %d: the sound of the long rally starts, controller %d\n", player, controller);
+        Await(padLogic::kRallySound, player, g_pAudioEffectManager->m_deepRallyTones[player].m_pEntry);
+        std::fprintf(stderr, "[pad] player %d: the sound of the long rally starts, controller %d\n", player, GetController(player));
     }
 }
 
@@ -147,16 +188,57 @@ struct ControllerTap : rage::MixerEffect {
     int m_controller;
 };
 
-/** Only for the thread that starts sounds. */
-rage::xaudVoice* GetVoice(int controller) {
+/** For the sound of the heart, on its way to the controllers. */
+struct HeartOvertones : rage::MixerEffect {
+    void Process(float* samples, uint32_t /*channelCount*/) override {
+        for (uint32_t i = 0; i < rage::kMixerBlockFrames; ++i) {
+            samples[i] = m_overtones.Next(samples[i]);
+        }
+    }
+    padLogic::Overtones m_overtones;
+};
+
+/** Only for the thread that starts sounds. All that a controller plays comes together here. */
+rage::xaudVoice* GetControllerVoice(int controller) {
     static rage::xaudVoice* s_pVoices[kHostPadCount];
     rage::xaudVoice*& pVoice = s_pVoices[controller];
     if (pVoice == nullptr) {
-        pVoice = rage::mixer_CreateSubmix(1, 0);
+        pVoice = rage::mixer_CreateSubmix(1, 1);
         rage::mixer_SetOutputs(pVoice, nullptr, 0);
         rage::mixer_SetEffect(pVoice, new ControllerTap(controller));
     }
     return pVoice;
+}
+
+/** Likewise. The way of one kind of sound to these controllers, because a sound can have only one more output. */
+rage::xaudVoice* GetVoice(padLogic::SoundKind kind, uint32_t controllers) {
+    static rage::xaudVoice* s_pVoices[padLogic::kSoundKindCount][1u << kHostPadCount];
+    rage::xaudVoice*& pVoice = s_pVoices[kind][controllers];
+    if (pVoice == nullptr) {
+        rage::MixerOutput outputs[kPlayerCount] = {};
+        uint32_t count = 0;
+        for (int i = 0; i < kHostPadCount; ++i) {
+            if ((controllers >> i & 1) != 0) {
+                outputs[count++].m_pVoice = GetControllerVoice(i);
+            }
+        }
+        pVoice = rage::mixer_CreateSubmix(1, 0);
+        rage::mixer_SetOutputs(pVoice, outputs, count);
+        if (kind == padLogic::kHeartSound) {
+            rage::mixer_SetEffect(pVoice, new HeartOvertones);
+        }
+    }
+    return pVoice;
+}
+
+/** Likewise. It goes nowhere. */
+rage::xaudVoice* GetSilentVoice() {
+    static rage::xaudVoice* s_pVoice;
+    if (s_pVoice == nullptr) {
+        s_pVoice = rage::mixer_CreateSubmix(rage::kMixerChannels, 1);
+        rage::mixer_SetOutputs(s_pVoice, nullptr, 0);
+    }
+    return s_pVoice;
 }
 
 // ── the other moments ───────────────────────────────────────────────────────
@@ -186,6 +268,29 @@ bool HasRallySound(int player) {
     return g_pAudioEffectManager != nullptr && g_pAudioEffectManager->m_deepRallyTones[player].IsActive();
 }
 
+/**
+ * HUD:HEARTBEAT_LP. The game has it ready for the camera that shows a player before a serve, but it never chooses that camera,
+ * so nothing starts the sound. Here it goes with the heartbeat, and only to the controllers. True while it plays.
+ */
+bool UpdateHeartSound() {
+    if (g_pAudioEffectManager == nullptr) {
+        return false;
+    }
+    rage::audControl& heart = g_pAudioEffectManager->m_heartbeat;
+    const bool isWanted = s_hasHeartbeat && GetPlayers().m_isPlaying;
+    if (isWanted && !heart.IsActive()) {
+        heart.Play();
+        for (int player = 0; player < kPlayerCount && heart.IsActive(); ++player) {
+            if (GetController(player) >= 0) {
+                hostPad_StartHeart(GetController(player));
+            }
+        }
+    } else if (!isWanted && heart.IsActive()) {
+        heart.Stop();
+    }
+    return heart.IsActive();
+}
+
 void OnPoint(int winner) {
     const int controller = GetController(winner);
     std::fprintf(stderr, "[pad] player %d wins the point, controller %d\n", winner, controller);
@@ -197,12 +302,15 @@ void OnPoint(int winner) {
 }  // namespace
 
 void padGame_Update() {
+    UpdateRouter();
+    const float heartPeriod = UpdateHeartSound() ? padLogic::tuning::kHeartSoundPeriod
+                              : s_hasHeartbeat   ? padLogic::tuning::kHeartPeriod : 0.0f;
     hostPadGame games[kHostPadCount];
-    std::fill_n(games, static_cast<int>(kHostPadCount), hostPadGame{padLogic::tuning::kMenuColor, false, false, false});
+    std::fill_n(games, static_cast<int>(kHostPadCount), hostPadGame{padLogic::tuning::kMenuColor, false, 0.0f, false});
     for (int player = 0; player < kPlayerCount; ++player) {
         const int controller = GetController(player);
         if (controller >= 0) {
-            games[controller] = {GetShirtColor(player), IsPlaying(), s_hasHeartbeat, HasRallySound(player)};
+            games[controller] = {GetShirtColor(player), IsPlaying(), heartPeriod, HasRallySound(player)};
         }
     }
     for (int i = 0; i < kHostPadCount; ++i) {
@@ -213,7 +321,7 @@ void padGame_Update() {
 void hostEvents_BallMetPaddle(int player, float speed, const rage::audBankEntry* sound) {
     const int controller = GetController(player);
     const bool isOwnHit = controller >= 0 && IsPlaying();
-    Await(kHitSound, isOwnHit ? controller : -1, sound);      // also for the opponent, whose sound can be the same one
+    Await(padLogic::kHitSound, player, sound);      // also for the opponent, whose sound can be the same one
     if (isOwnHit) {
         hostPad_Hit(controller, speed);
     }
@@ -243,6 +351,10 @@ void hostEvents_GameMessage(const pongMessage& message) {
     case msgGame::kPointScoredB:
         OnPoint(message.m_id == msgGame::kPointScoredA ? 0 : 1);
         break;
+    case msgPlyr::kEnterServeReady:
+        s_server = message.GetPlayerID();
+        UpdateRouter();     // the sound starts before the next update
+        break;
     case msgPlyr::kJustGotOnFire:
         OnFocusLevel(message.GetPlayerID(), message.GetArgument());
         break;
@@ -250,21 +362,25 @@ void hostEvents_GameMessage(const pongMessage& message) {
 }
 
 /** In the thread that gives XACT its commands, some milliseconds after the functions above. */
-rage::xaudVoice* hostEvents_TakeControllerVoice(int32_t bank, int32_t sound, float* volume) {
-    constexpr uint64_t kLongestWait = 200;      // older ones were never started, because nobody would have heard them
-    const std::lock_guard<std::mutex> lock(s_awaitedMutex);
-    for (int i = 0; i < kAwaitedCount; ++i) {
-        AwaitedSound& awaited = s_awaited[i];
-        const int controller = awaited.m_controller;
-        if (controller >= 0 && awaited.m_bank == bank && awaited.m_sound == sound) {
-            awaited.m_controller = -1;
-            if (GetMilliseconds() - awaited.m_time <= kLongestWait) {
-                *volume = i == kHitSound ? padLogic::tuning::kHitSoundVolume : padLogic::tuning::kRallySoundVolume;
-                return GetVoice(controller);
-            }
+rage::xaudVoice* hostEvents_TakeControllerVoice(int32_t bank, int32_t sound, float* volume, rage::xaudVoice** instead) {
+    padLogic::SoundRouter::Route route;
+    {
+        const std::lock_guard<std::mutex> lock(s_routerMutex);
+        route = s_router.Take({bank, sound}, GetMilliseconds());
+    }
+    const bool isOnlyThere = route.m_kind == padLogic::kHeartSound;
+    if (route.m_controllers == 0 && !isOnlyThere) {
+        return nullptr;
+    }
+    for (int i = 0; i < kHostPadCount; ++i) {
+        if ((route.m_controllers >> i & 1) != 0 && route.m_kind != padLogic::kHitSound) {
+            std::fprintf(stderr, "[pad] controller %d: the speaker gets %s, sound %d of bank %d\n", i,
+                         padLogic::kSoundNames[route.m_kind], sound, bank);
         }
     }
-    return nullptr;
+    *volume = padLogic::kSoundVolumes[route.m_kind];
+    *instead = isOnlyThere ? GetSilentVoice() : nullptr;
+    return GetVoice(route.m_kind, route.m_controllers);
 }
 
 #endif

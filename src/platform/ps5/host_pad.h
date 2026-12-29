@@ -31,7 +31,7 @@ void hostPad_SetInput(int index, bool isConnected, bool isUsed);
 struct hostPadGame {
     padLogic::Color m_color;
     bool m_isPlaying;       // the person with this controller plays in this moment; only then it plays sounds and hits
-    bool m_hasHeartbeat;
+    float m_heartPeriod;    // seconds between two beats of the heart, 0 for none
     bool m_hasRallyLight;
 };
 void hostPad_SetGame(int index, const hostPadGame& game);
@@ -41,6 +41,8 @@ void hostPad_SetMotors(int index, uint8_t low, uint8_t high);
 void hostPad_Hit(int index, float speed);
 /** Likewise, for the ball at the net or the edge of the table. */
 void hostPad_Tick(int index);
+/** The sound of the heart starts now, and the beats go with it. Any thread. */
+void hostPad_StartHeart(int index);
 /** The light becomes white for a moment. */
 void hostPad_Flash(int index);
 /** For the speaker, one channel at 48000 Hz. Only one thread may call this. */
