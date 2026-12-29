@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -24,6 +25,7 @@ struct Press {
     uint16_t m_buttons;
     int16_t  m_leftX, m_leftY;
     int16_t  m_rightX, m_rightY;
+    bool     m_isAway;    // no buttons: the controller is not there
 };
 
 constexpr struct {
@@ -31,6 +33,7 @@ constexpr struct {
     uint16_t    m_buttons;
     int16_t     m_leftX, m_leftY;
     int16_t     m_rightX = 0, m_rightY = 0;
+    bool        m_isAway = false;
 } kButtons[] = {
     {"up", XINPUT_GAMEPAD_DPAD_UP, 0, 0},
     {"down", XINPUT_GAMEPAD_DPAD_DOWN, 0, 0},
@@ -44,6 +47,7 @@ constexpr struct {
     {"y", XINPUT_GAMEPAD_Y, 0, 0},
     {"lb", XINPUT_GAMEPAD_LEFT_SHOULDER, 0, 0},
     {"rb", XINPUT_GAMEPAD_RIGHT_SHOULDER, 0, 0},
+    {"rthumb", XINPUT_GAMEPAD_RIGHT_THUMB, 0, 0},
     {"stickup", 0, 0, 32767},
     {"stickdown", 0, 0, -32767},
     {"stickleft", 0, -32767, 0},
@@ -52,10 +56,20 @@ constexpr struct {
     {"spindown", 0, 0, 0, 0, -32767},
     {"spinleft", 0, 0, 0, -32767, 0},
     {"spinright", 0, 0, 0, 32767, 0},
+    {"away", 0, 0, 0, 0, 0, true},
 };
 
-std::vector<Press> ReadScript(const char* pText) {
-    std::vector<Press> presses;
+struct Script {
+    bool               m_isSet = false;
+    std::vector<Press> m_presses;
+};
+
+Script ReadScript(const char* pVariable) {
+    const char* const pText = std::getenv(pVariable);
+    if (pText == nullptr) {
+        return {};
+    }
+    Script script = {true, {}};
     std::istringstream entries(pText);
     for (std::string entry; std::getline(entries, entry, ',');) {
         unsigned first = 0, length = kUsualLength, period = 0;
@@ -64,32 +78,36 @@ std::vector<Press> ReadScript(const char* pText) {
         const auto button = std::find_if(std::begin(kButtons), std::end(kButtons),
                                          [&name](const auto& candidate) { return std::string(candidate.m_pName) == name; });
         if (found < 2 || button == std::end(kButtons)) {
-            std::fprintf(stderr, "[input] TT_BUTTONS: '%s' is not understood\n", entry.c_str());
+            std::fprintf(stderr, "[input] %s: '%s' is not understood\n", pVariable, entry.c_str());
             continue;
         }
-        presses.push_back({first, length, period, button->m_buttons, button->m_leftX, button->m_leftY,
-                           button->m_rightX, button->m_rightY});
+        script.m_presses.push_back({first, length, period, button->m_buttons, button->m_leftX, button->m_leftY,
+                                    button->m_rightX, button->m_rightY, button->m_isAway});
     }
-    return presses;
+    return script;
 }
 
 }  // namespace
 
 bool buttonScript_IsUsed() {
-    static const bool s_isUsed = std::getenv("TT_BUTTONS") != nullptr || std::getenv("TT_TAPS") != nullptr;
+    static const bool s_isUsed = std::getenv("TT_BUTTONS") != nullptr || std::getenv("TT_BUTTONS2") != nullptr ||
+                                 std::getenv("TT_TAPS") != nullptr;
     return s_isUsed;
 }
 
-bool buttonScript_Read(uint32_t picture, XINPUT_GAMEPAD& pad) {
-    static const char* const s_pText = std::getenv("TT_BUTTONS");
-    if (s_pText == nullptr) {
+bool buttonScript_Read(uint32_t picture, XINPUT_GAMEPAD& pad, uint32_t user) {
+    static const Script s_scripts[] = {ReadScript("TT_BUTTONS"), ReadScript("TT_BUTTONS2")};
+    if (user >= std::size(s_scripts) || !s_scripts[user].m_isSet) {
         return false;
     }
-    static const std::vector<Press> s_presses = ReadScript(s_pText);
-    for (const Press& press : s_presses) {
+    for (const Press& press : s_scripts[user].m_presses) {
         const uint32_t elapsed = picture - press.m_first;
         const bool repeats = press.m_period != 0 && picture >= press.m_first;
         if ((repeats ? elapsed % press.m_period : elapsed) < press.m_length) {
+            if (press.m_isAway) {
+                pad = {};
+                return false;
+            }
             pad.wButtons |= press.m_buttons;
             pad.sThumbLX = press.m_leftX != 0 ? press.m_leftX : pad.sThumbLX;
             pad.sThumbLY = press.m_leftY != 0 ? press.m_leftY : pad.sThumbLY;

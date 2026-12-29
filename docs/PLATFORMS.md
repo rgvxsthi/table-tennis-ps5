@@ -43,6 +43,7 @@ The code of the game is written for the Xbox 360 and stays as the original has i
 |`host_display.hpp`, `host_scene.hpp`, `host_shadows.hpp`, `host_graphics_page.hpp`|shape of the picture, effects, soft shadows and their page in the options, see [apple/GRAPHICS.md](apple/GRAPHICS.md)|yes|same code|empty|
 |`host_controls_page.hpp`|the line Motion Controls in the game options, see [apple/MOTION_CONTROLS.md](apple/MOTION_CONTROLS.md)|yes|same code, not tested|empty|
 |`host_motion.hpp`, `host_latency.hpp`|swings with a flick, and controllers that are read as late as possible, see [apple/MOTION_CONTROLS.md](apple/MOTION_CONTROLS.md)|yes|same code, not tested|empty|
+|`host_menu.h`|the settings of this port in a menu over the game: R3 held, directional pad to the left|empty|empty|drawn by `gl_overlay.cpp`|
 |`host_heap.h`, `host_thread.h`|memory in the 32-bit range, thread-local block|yes|not tested|yes|
 
 On the PlayStation 5 the window, sound, controllers and folders have files of their own in `src/platform/ps5`; the renderer, the movies and the decoder for the sounds are those of the desktop. See [PS5.md](PS5.md).
@@ -59,6 +60,22 @@ Code that is not the game's own stands in four folders:
 |`src/platform`|what else a host needs: window, picture, sound, files|
 
 Which addresses belong to which library is in [LIBRARY_CODE.md](LIBRARY_CODE.md).
+
+## The picture with OpenGL
+
+The game always draws for a screen of 1280 x 720. The setting `resolution` gives 720, 1080, 1440 or 2160 lines to the targets that have this size, and to the textures that they are copied to; everything in `gl_renderer.cpp` that has a place or a size counts in pixels of the game and is multiplied at the end. A change takes effect with the next picture. If there is no memory for so many lines, the picture gets fewer, and the log says so.
+
+|Size for the game|What it is|More pixels|
+|-|-|-|
+|1280 x 720|the court, its depth, the finished picture and the copies of them|yes|
+|640 x 360, 320 x 180, 160 x 90 and smaller|steps of the depth of field, the bloom and the brightness; the mirrored court and its blur|no: the shaders blur by a number of pixels, so more of them would give another picture. All of it is soft anyway|
+|1120 x 704, 1440 x 1280, 640 x 480|shadow maps|no: they belong to the lamps, not to the screen|
+
+The settings `anti_aliasing` (FXAA, SMAA 1x) and `sharpening` change the finished court with its trails and lights, before the score, texts and menus are drawn on it (`hostScene_KeepPicture`, `gl_effects.cpp`). Movies and menus without a court are not changed.
+
+A picture with fewer lines than the screen is made larger at the end, with everything that is drawn on it. The setting `upscaler` says how: 0 with the linear filter of the graphics chip, 1 with EASU of FSR 1, which keeps edges sharp. With it the sharpening is RCAS on the larger picture instead of the step before the texts, so that it is not done twice.
+
+FXAA is written for this program. SMAA is by Jorge Jimenez and others, FSR 1 by AMD; their terms are at the beginning of the file.
 
 ## Files of the game
 
@@ -77,9 +94,11 @@ On Apple's systems the program reads only files that were converted ahead of tim
 |`TT_SOUND_FILE`, `TT_SOUND_SECONDS`|a WAV file (six channels, 48000 Hz) that the mixed sound is written to, for 60 seconds or another time; the program itself is silent then; for checks of the sound|
 |`TT_SOUND_TEST`|1 plays the sounds of a match in the menu: the ball from eight sides, the hall, the crowd, the announcer; see `src/platform/host_sound_test.cpp`|
 |`TT_BUTTONS`|buttons pressed at certain pictures, like `1500:start,1700:down,1750:a*30`, or `1500:a*30/200` for every 200 pictures. Keyboard and controllers do not count then, and the window stays in the background; for checks of the menus, see `src/platform/button_script.hpp`|
+|`TT_BUTTONS2`|the same for the controller of a second player, who has none without it; not on Apple's systems. `5000:away*300` takes a controller away for 300 pictures, in either variable|
 |`TT_MOTION`|0 or 1 switches Motion Controls for one run, on Apple's systems|
 |`TT_FIXED_STEP`|how far the game goes on with each picture. 0: by the time that has passed, as usual. 1: by 1/60 s, as on the console, so that the same buttons at the same pictures give the same game; `TT_BUTTONS`, `TT_PICTURES` and `TT_BALL_TEST` do that by themselves. A larger number: that many pictures per second, all of the same length; for checks of the game at other rates|
-|`TT_MOTION_BLUR`|0 leaves out the motion blur of the players and the paddles, with OpenGL. It is left out on the PlayStation 5|
+|`TT_MOTION_BLUR`|0 leaves out the motion blur of the players and the paddles, with OpenGL. Without it the setting `motion_blur` counts|
+|`TT_WINDOW_SIZE`|size of the window on Linux, like `3840x2160`; the pictures of `TT_PICTURES` have it too|
 |`TT_GRAPHICS`, `TT_WINDOW_SIZE`, `TT_TOUCH`, `TT_TAPS`, `TT_SAFE_AREA`|see [apple/GRAPHICS.md](apple/GRAPHICS.md)|
 
 The console shows 60 pictures per second, and the game counts on it: each one is 1/60 s of the game. On a host there are as many as it can draw, and the game goes on by the time that has passed (`include/platform/host_frame_time.hpp`). What the game adds or takes away once per picture goes through the functions `hostFrameTime_` there; for the console they return what they get. New code must not count pictures either. Below 30 pictures per second the game gets slower instead of taking longer steps.
@@ -122,6 +141,7 @@ User 0 is signed in from the start, nobody else is. Without an account on an onl
 |`0009….txt`, `content/0009…/`|the same for a player with an account on the online service|
 |`live.txt`|the account that is signed in, see [ONLINE.md](ONLINE.md); only the user of the computer can read it|
 |`sign_in.txt`|written by the player to sign in, see [ONLINE.md](ONLINE.md#without-a-screen)|
+|`port_settings.txt`|what the player has chosen about this port, see `include/platform/host_settings.h`|
 |`unsent_achievements.txt`|achievements that Game Center does not have yet|
 |`content/shared/00000003/NAME/`|the settings of the game, which belong to no player|
 |`NAME.title`, `NAME.png`|what the console shows for a package: its name (UTF-16) and its picture|

@@ -1,0 +1,135 @@
+/**
+ * host_menu.cpp - the settings of this port, in a small menu over the game
+ * Rockstar Presents Table Tennis
+ *
+ * Not part of the original game. See platform/host_menu.h.
+ */
+#include "platform/platform.h"
+
+#if TT_PLATFORM_DESKTOP
+
+#include "platform/host_menu.h"
+
+#include <atomic>
+#include <iterator>
+#include <utility>
+
+#include "platform/host_input.h"
+
+namespace {
+
+struct Line {
+    hostSetting m_setting;
+    bool        m_isShown;      // false: nothing has been built yet that asks for it on this platform
+    const char* m_pName;
+    const char* m_pValues[4];   // as many as hostSettings_GetValueCount
+};
+/** From top to bottom. */
+constexpr Line kLines[] = {
+    {HOST_SETTING_RESOLUTION, true, "Resolution", {"720p", "1080p", "1440p", "4K"}},
+    {HOST_SETTING_ANTI_ALIASING, true, "Edge smoothing", {"Off", "Fast", "Fine"}},
+    {HOST_SETTING_SHARPENING, true, "Sharpness", {"Off", "Low", "High"}},
+    {HOST_SETTING_UPSCALER, true, "Upscaling", {"Smooth", "Sharp (FSR)"}},
+    {HOST_SETTING_HD_TEXTURES, true, "HD textures", {"Off", "On"}},
+    {HOST_SETTING_MOTION_BLUR, true, "Motion blur", {"Off", "On"}},
+    {HOST_SETTING_SHOW_SPEED, true, "Show FPS", {"Off", "On"}},
+};
+constexpr int kLineCount = static_cast<int>(std::size(kLines));
+
+// Beside the bits of XINPUT_GAMEPAD::wButtons
+constexpr uint32_t kLeftTrigger = 0x10000;
+constexpr uint32_t kRightTrigger = 0x20000;
+
+struct Player {
+    uint32_t m_down;    // at the last call
+    uint32_t m_held;    // since the menu was closed: the game does not get these
+};
+Player s_players[kHostPadCount];
+uint32_t s_owner;       // the user who has opened the menu
+
+// The thread that draws reads them.
+std::atomic<bool> s_isOpen;
+std::atomic<int> s_chosen;
+
+uint32_t GetDown(const XINPUT_GAMEPAD& pad) {
+    constexpr uint8_t kThreshold = 0x20;
+    return pad.wButtons | (pad.bLeftTrigger >= kThreshold ? kLeftTrigger : 0) |
+           (pad.bRightTrigger >= kThreshold ? kRightTrigger : 0);
+}
+
+/** step: -1 or 1. The last line is followed by the first one. */
+void Choose(int step) {
+    int line = s_chosen;
+    do {
+        line = (line + step + kLineCount) % kLineCount;
+    } while (!kLines[line].m_isShown);
+    s_chosen = line;
+}
+
+void Change(int step) {
+    const hostSetting setting = kLines[s_chosen].m_setting;
+    const int count = hostSettings_GetValueCount(setting);
+    hostSettings_Set(setting, (hostSettings_Get(setting) + step + count) % count);
+}
+
+void UseButtons(uint32_t pressed) {
+    if ((pressed & XINPUT_GAMEPAD_DPAD_UP) != 0) {
+        Choose(-1);
+    } else if ((pressed & XINPUT_GAMEPAD_DPAD_DOWN) != 0) {
+        Choose(1);
+    } else if ((pressed & XINPUT_GAMEPAD_DPAD_LEFT) != 0) {
+        Change(-1);
+    } else if ((pressed & XINPUT_GAMEPAD_DPAD_RIGHT) != 0) {
+        Change(1);
+    }
+}
+
+}  // namespace
+
+void hostMenu_FilterPad(uint32_t user, XINPUT_GAMEPAD* pad) {
+    Player& player = s_players[user];
+    const uint32_t down = GetDown(*pad);
+    const uint32_t pressed = down & ~std::exchange(player.m_down, down);
+    const bool isSwitch = (down & XINPUT_GAMEPAD_RIGHT_THUMB) != 0 && (pressed & XINPUT_GAMEPAD_DPAD_LEFT) != 0;
+    if (!s_isOpen) {
+        if (isSwitch) {
+            if (!kLines[s_chosen].m_isShown) {
+                Choose(1);
+            }
+            s_isOpen = true;
+            s_owner = user;
+        }
+    } else if (isSwitch || (user == s_owner && (pressed & XINPUT_GAMEPAD_B) != 0)) {
+        s_isOpen = false;
+        for (Player& other : s_players) {
+            other.m_held = ~0u;     // whatever is down when the game asks for his controller
+        }
+    } else if (user == s_owner) {
+        UseButtons(pressed);
+    }
+    if (s_isOpen) {
+        *pad = {};
+        return;
+    }
+    player.m_held &= down;
+    pad->wButtons = static_cast<uint16_t>(pad->wButtons & ~player.m_held);
+    if ((player.m_held & kLeftTrigger) != 0) {
+        pad->bLeftTrigger = 0;
+    }
+    if ((player.m_held & kRightTrigger) != 0) {
+        pad->bRightTrigger = 0;
+    }
+}
+
+int hostMenu_GetLines(hostMenuLine lines[HOST_SETTING_COUNT]) {
+    int count = 0;
+    for (int i = 0; s_isOpen && i < kLineCount; ++i) {
+        const Line& line = kLines[i];
+        if (line.m_isShown) {
+            lines[count++] = {line.m_pName, line.m_pValues[hostSettings_Get(line.m_setting)], i == s_chosen};
+        }
+    }
+    return count;
+}
+
+#endif

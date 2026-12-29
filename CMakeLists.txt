@@ -68,6 +68,8 @@ set(SOURCES
     src/platform/host_crash.c
     src/platform/host_frame_time.cpp
     src/platform/host_heap.c
+    src/platform/host_menu.cpp
+    src/platform/host_settings.cpp
     src/platform/host_stack.c
     src/platform/host_text.c
     src/platform/host_thread.c
@@ -1028,9 +1030,13 @@ else()
         src/platform/desktop/host_movies.cpp
         src/platform/desktop/host_screens.c
         src/platform/desktop/host_window.cpp
+        src/platform/opengl/gl_effects.cpp
+        src/platform/opengl/gl_hd_textures.cpp
+        src/platform/opengl/gl_overlay.cpp
         src/platform/opengl/gl_renderer.cpp
         src/platform/opengl/gl_textures.cpp
         src/platform/opengl/glsl_translator.cpp
+        src/platform/opengl/stroke_font.cpp
         tools/XenosRecomp/XenosRecomp/shader_recompiler.cpp
     )
 endif()

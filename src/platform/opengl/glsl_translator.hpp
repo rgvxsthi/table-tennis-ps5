@@ -34,7 +34,8 @@ struct SharedConstants {
     float           m_positionScale[2];
     float           m_clipPlane[4];
     float           m_alphaThreshold;
-    uint32_t        m_reserved[3];
+    float           m_positionStep;                             // the game's pixels in one of the target
+    float           m_pictureSize[2];                           // of what is as large as the screen, in pixels
     IndexedVertices m_indexedVertices[8];                       // by usage index of the position
 };
 static_assert(sizeof(SharedConstants) == 208, "the layout in the shaders");
@@ -50,6 +51,7 @@ struct GlslShader {
     std::vector<Sampler> m_samplers;
     uint32_t             m_indexedVertices;             // that it reads: a bit for each usage index
     std::vector<uint8_t> m_inputs;      // of a vertex shader: by location, the number in USAGE_LOCATIONS of XenosRecomp
+    uint32_t             m_constantCount;               // it reads none behind these; the console has 256
 };
 
 /** Throws std::runtime_error if the shader has something that is not known. */

@@ -230,6 +230,7 @@ grcTextureXenon::grcTextureXenon(const grcResourceMap& map) : grcTextureXenonPro
 #if !TT_PLATFORM_XBOX360
     // The portraits are read into the same memory again and again: same place, same settings, another picture.
     hostRenderer_ForgetTexture(m_pTexture);
+    hostRenderer_PrepareTexture(m_pTexture);
 #endif
 }
 

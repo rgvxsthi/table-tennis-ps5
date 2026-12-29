@@ -23,6 +23,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -32,6 +33,9 @@
 #include <vector>
 
 #include "platform/host_address.h"
+#include "platform/host_scene.hpp"
+#include "platform/host_settings.h"
+#include "platform/opengl/gl_overlay.hpp"
 #include "platform/xenon_format.hpp"
 
 namespace opengl {
@@ -40,7 +44,6 @@ namespace {
 
 constexpr size_t kBlockSize = 32 << 20;
 constexpr size_t kAlignment = 256;          // no driver asks for more
-constexpr size_t kConstantsSize = 256 * sizeof(float[4]);
 constexpr uint32_t kStreamCount = 16;
 
 /** Memory that the graphics chip reads while the game goes on writing behind it. */
@@ -74,11 +77,14 @@ struct Program {
     GLuint                           m_name;        // 0: it does not work
     const GlslShader*                m_pVertex;
     std::vector<GlslShader::Sampler> m_samplers;    // of both shaders
+    uint32_t                         m_pixelConstantCount;
 };
 
 struct Target {
     GLuint   m_name;
-    uint32_t m_width, m_height;
+    GLenum   m_format;
+    uint32_t m_width, m_height;    // for the game
+    float    m_scale;              // see GetScale
 };
 using TargetKey = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>;    // first tile, format, width, height
 
@@ -102,20 +108,56 @@ struct Clear {
     uint32_t    m_stencil;
 };
 
-/** A drawing call whose vertices the game writes after it. Everything else is set already. */
-struct PendingDraw {
-    bool                           m_isWaiting;
-    uint32_t                       m_primitiveType, m_count, m_stride;
-    std::vector<uint8_t>           m_vertices;
-    std::vector<D3DVERTEXELEMENT9> m_elements;
-};
-
 /** The single triangles or lines of indices with strips. They are kept, because most of them are drawn again in each picture. */
 struct StripList {
     std::vector<uint8_t> m_source;      // the indices that it was made of
+    std::vector<uint8_t> m_list;
     uint32_t             m_count;
-    GLuint               m_buffer;      // 0: the game changes them all the time
+    uint32_t             m_lowest, m_highest;       // of its indices
+    GLuint               m_buffer;      // with m_list; 0: the game changes them all the time
     uint32_t             m_changes;
+};
+
+struct Constants {
+    Upload m_upload;
+    size_t m_size;
+    bool   m_isOld;     // the game has sent others
+};
+
+/** What the last drawing call has set. */
+struct LastDraw {
+    Attachments                    m_attachments;
+    uint32_t                       m_vertexShader, m_pixelShader, m_booleans;
+    D3DVIEWPORT9                   m_viewport;
+    uint32_t                       m_renderStates[97];
+    uint32_t                       m_samplerStates[26][20];
+    D3DResource*                   m_pTextures[26];
+    float                          m_clipPlanes[6][4];
+    std::vector<D3DVERTEXELEMENT9> m_elements;
+    Upload                         m_streams[kStreamCount];
+    uint32_t                       m_strides[kStreamCount];
+    int32_t                        m_firstVertex;       // so far into the block do the streams begin that OpenGL has
+};
+
+/**
+ * Drawing calls that OpenGL has not got yet. Everything else is set already. Half of the game's calls need the same state as
+ * the ones before them and become one call here: the PS5's library takes as long for a call with 2 triangles as for one with
+ * 2000, 0.03 ms.
+ */
+struct PendingDraw {
+    struct Strips {
+        const StripList* m_pList;
+        int32_t          m_firstVertex;
+    };
+
+    bool                  m_isWaiting;
+    std::vector<Strips>   m_strips;                     // from hostRenderer_DrawIndexed
+    int32_t               m_lowest, m_highest;          // vertices of them
+
+    // From hostRenderer_DrawVertices. The game writes the vertices of the last call after it.
+    uint32_t              m_primitiveType, m_first, m_count, m_stride;    // of the last call
+    std::vector<uint8_t>  m_vertices;
+    std::vector<uint32_t> m_triangles;                  // indices of the calls before it
 };
 
 struct State {
@@ -141,24 +183,52 @@ struct State {
     std::map<TargetKey, Target>                        m_targets;
     std::map<Attachments, GLuint>                      m_framebuffers;
     uint32_t                                           m_tiledWidth, m_tiledHeight;
-    std::vector<Clear>                                 m_tileClears;
-    uint32_t                                           m_width, m_height;    // of the targets in use
+    std::vector<Clear>                                 m_clears;         // that nothing has needed yet, in their order
+    uint32_t                                           m_width, m_height;    // of the targets in use, for the game
+    float                                              m_scale;              // of the same
+    float                                              m_pictureScale;       // of what is as large as the screen
+    const Target*                                      m_pLastColor;         // that was drawn to
+    int                                                m_wantedSize, m_size; // of the setting, and what there is memory for
+    bool                                               m_lacksMemory;        // for a texture of the last picture
+    bool                                               m_isUpscaled;         // this picture, with DrawUpscaled
 
-    Upload                                             m_vertexConstants, m_pixelConstants;
+    Constants                                          m_vertexConstants, m_pixelConstants;     // of the last call
+    LastDraw                                           m_last;
     PendingDraw                                        m_pending;
 
     GLuint                                             m_vertexArray, m_copyFramebuffer;
-    GLuint                                             m_copyColor, m_copyDepth, m_show;    // programs
+    GLuint                                             m_copyColor, m_copyDepth, m_show, m_fill, m_fillDepth;   // programs
     GLuint                                             m_gammaRamp, m_linearSampler;
     uint16_t                                           m_gamma[256][4];
     bool                                               m_hasNewGamma;
 
+    bool                                               m_mergesDraws;    // HOST_SETTING_MERGE_DRAWS, for this picture
+    bool                                               m_clearsFast;     // HOST_SETTING_FAST_CLEARS, the same
+    bool                                               m_hasFewConstants;    // HOST_SETTING_FEW_CONSTANTS, the same
     std::atomic<uint32_t>                              m_pictureCount;
-    uint32_t                                           m_drawCount, m_skippedCount;
+    uint32_t                                           m_drawCount, m_skippedCount, m_mergedCount;
+    int64_t                                            m_drawTicks, m_showTicks;    // since the last line in the log
 };
 
 // Never destroyed: at the end of the program other threads can still draw while the static objects go away.
 State& s_state = *new State();
+
+int64_t ReadTicks() {
+#if defined(__x86_64__)
+    return static_cast<int64_t>(__builtin_ia32_rdtsc());    // the PS5 needs almost 0.001 ms to tell the time
+#else
+    return std::chrono::steady_clock::now().time_since_epoch().count();
+#endif
+}
+
+/** Counts the time that the game's thread spends in the renderer. */
+class Stopwatch {
+public:
+    ~Stopwatch() { s_state.m_drawTicks += ReadTicks() - m_start; }
+
+private:
+    const int64_t m_start = ReadTicks();
+};
 
 // ── The renderer's own shaders ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -173,11 +243,12 @@ void main() {
 
 const char kCopyColorText[] = R"(#version 450 core
 layout(binding = 0) uniform sampler2D s_Source;
-layout(location = 0) uniform ivec2 u_Offset;
+layout(location = 0) uniform vec3 u_Place;      // offset and scale
 layout(location = 1) uniform ivec4 u_Channels;
 layout(location = 0) out vec4 o_Color;
 void main() {
-    vec4 color = texelFetch(s_Source, clamp(ivec2(gl_FragCoord.xy) + u_Offset, ivec2(0), textureSize(s_Source, 0) - 1), 0);
+    ivec2 place = ivec2(gl_FragCoord.xy * u_Place.z + u_Place.xy);
+    vec4 color = texelFetch(s_Source, clamp(place, ivec2(0), textureSize(s_Source, 0) - 1), 0);
     for (int i = 0; i < 4; ++i)
         o_Color[i] = u_Channels[i] >= 0 ? color[u_Channels[i]] : 0.0;
 }
@@ -185,21 +256,29 @@ void main() {
 
 const char kCopyDepthText[] = R"(#version 450 core
 layout(binding = 0) uniform sampler2D s_Source;
-layout(location = 0) uniform ivec2 u_Offset;
+layout(location = 0) uniform vec3 u_Place;
 layout(location = 0) out vec4 o_Color;
 void main() {
-    o_Color = vec4(texelFetch(s_Source, clamp(ivec2(gl_FragCoord.xy) + u_Offset, ivec2(0), textureSize(s_Source, 0) - 1), 0).x);
+    ivec2 place = ivec2(gl_FragCoord.xy * u_Place.z + u_Place.xy);
+    o_Color = vec4(texelFetch(s_Source, clamp(place, ivec2(0), textureSize(s_Source, 0) - 1), 0).x);
 }
+)";
+
+const char kFillText[] = R"(#version 450 core
+layout(location = 0) uniform vec4 u_Color;
+layout(location = 0) out vec4 o_Color;
+void main() { o_Color = u_Color; }
 )";
 
 /** The brightness curves of the console's screen: 256 values for each colour. */
 const char kShowText[] = R"(#version 450 core
 layout(binding = 0) uniform sampler2D s_Picture;
 layout(binding = 1) uniform sampler2D s_Ramp;
+layout(location = 0) uniform vec2 u_First;
 layout(location = 0) in vec2 v_Place;
 layout(location = 0) out vec4 o_Color;
 void main() {
-    vec3 place = (clamp(texture(s_Picture, v_Place).rgb, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
+    vec3 place = (clamp(texture(s_Picture, max(v_Place, u_First)).rgb, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
     o_Color = vec4(texture(s_Ramp, vec2(place.r, 0.5)).r, texture(s_Ramp, vec2(place.g, 0.5)).g,
                    texture(s_Ramp, vec2(place.b, 0.5)).b, 1.0);
 }
@@ -252,8 +331,25 @@ void GLAPIENTRY OnMessage(GLenum /*source*/, GLenum type, GLuint /*id*/, GLenum 
     }
 }
 
+/** 2 is for measurements: in turns off and on, for 600 pictures each. The log has a line after as many. */
+bool IsSwitchedOn(hostSetting setting) {
+    const int value = hostSettings_Get(setting);
+    return value == 2 ? s_state.m_pictureCount / 600 % 2 != 0 : value != 0;
+}
+
+/** With motion blur or more lines it is not proven yet that the picture stays the same. Only 3 does it there. */
+bool MergesDraws() {
+    const bool isProven = hostScene_ReplacesMotionBlur() && hostSettings_Get(HOST_SETTING_RESOLUTION) == 0;
+    return (isProven || hostSettings_Get(HOST_SETTING_MERGE_DRAWS) == 3) && IsSwitchedOn(HOST_SETTING_MERGE_DRAWS);
+}
+
+void ChoosePictureSize();
+
 void Prepare() {
     s_state.m_isReady = true;
+    s_state.m_mergesDraws = MergesDraws();
+    s_state.m_clearsFast = IsSwitchedOn(HOST_SETTING_FAST_CLEARS);
+    s_state.m_hasFewConstants = IsSwitchedOn(HOST_SETTING_FEW_CONSTANTS);
     std::fprintf(stderr, "[opengl] %s, %s\n", reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
                  reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     glDebugMessageCallback(OnMessage, nullptr);
@@ -261,6 +357,7 @@ void Prepare() {
     glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
     glEnable(GL_SCISSOR_TEST);
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+    ChoosePictureSize();
     glCreateVertexArrays(1, &s_state.m_vertexArray);
     glBindVertexArray(s_state.m_vertexArray);
     glCreateFramebuffers(1, &s_state.m_copyFramebuffer);
@@ -268,10 +365,11 @@ void Prepare() {
     glSamplerParameteri(s_state.m_linearSampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glSamplerParameteri(s_state.m_linearSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glSamplerParameteri(s_state.m_linearSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    const GLuint cover = CompileShader(GL_VERTEX_SHADER, kCoverText, "cover");
-    s_state.m_copyColor = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kCopyColorText, "copy of a colour"));
-    s_state.m_copyDepth = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kCopyDepthText, "copy of the depth"));
-    s_state.m_show = LinkProgram(cover, CompileShader(GL_FRAGMENT_SHADER, kShowText, "picture"));
+    s_state.m_copyColor = MakeCoverProgram(kCopyColorText, "copy of a colour");
+    s_state.m_copyDepth = MakeCoverProgram(kCopyDepthText, "copy of the depth");
+    s_state.m_show = MakeCoverProgram(kShowText, "picture");
+    s_state.m_fill = MakeCoverProgram(kFillText, "clear");
+    s_state.m_fillDepth = LinkProgram(CompileShader(GL_VERTEX_SHADER, kCoverText, "cover"), 0);
     glCreateTextures(GL_TEXTURE_2D, 1, &s_state.m_gammaRamp);
     glTextureStorage2D(s_state.m_gammaRamp, 1, GL_RGBA16, 256, 1);
     if (!s_state.m_hasNewGamma) {
@@ -280,6 +378,18 @@ void Prepare() {
         }
         s_state.m_hasNewGamma = true;
     }
+}
+
+void SendBlocks();
+
+/** With a thread of the library, as on the PS5, this waits until that has done all drawing calls. */
+void ShowPicture() {
+    const int64_t start = ReadTicks();
+    SwapWindow();
+    SendBlocks();
+    const int64_t ticks = ReadTicks() - start;
+    s_state.m_showTicks += ticks;
+    s_state.m_drawTicks -= ticks;       // the function that is running now counts them too
 }
 
 /** False if this thread cannot draw. The first one that asks gets the context, until hostRenderer_ReleaseThread. */
@@ -325,8 +435,9 @@ Block CreateBlock(size_t size) {
 }
 
 /** Valid until the picture is shown. */
-Upload TakeUpload(size_t size) {
-    if (s_state.m_used.empty() || s_state.m_used.back().m_used + size > s_state.m_used.back().m_size) {
+Upload TakeUpload(size_t size, size_t alignment = kAlignment) {
+    const auto align = [alignment](size_t place) { return (place + alignment - 1) / alignment * alignment; };
+    if (s_state.m_used.empty() || align(s_state.m_used.back().m_used) + size > s_state.m_used.back().m_size) {
         const auto found = std::find_if(s_state.m_free.begin(), s_state.m_free.end(),
                                         [size](const Block& block) { return block.m_size >= size; });
         if (found != s_state.m_free.end()) {
@@ -338,8 +449,9 @@ Upload TakeUpload(size_t size) {
         }
     }
     Block& block = s_state.m_used.back();
-    const Upload upload = {block.m_buffer, static_cast<GLintptr>(block.m_used), block.m_pMemory + block.m_used};
-    block.m_used += (size + kAlignment - 1) / kAlignment * kAlignment;
+    const size_t place = align(block.m_used);
+    const Upload upload = {block.m_buffer, static_cast<GLintptr>(place), block.m_pMemory + place};
+    block.m_used = place + size;
     s_state.m_uploaded += size;
     return upload;
 }
@@ -401,6 +513,54 @@ GLenum GetTargetFormat(uint32_t dataFormat) {
     }
 }
 
+void CreateTargetTexture(Target& target) {
+    target.m_scale = GetScale(target.m_width, target.m_height);
+    glCreateTextures(GL_TEXTURE_2D, 1, &target.m_name);
+    CreateStorage(target.m_name, 1, target.m_format, ToPixels(static_cast<int32_t>(target.m_width), target.m_scale),
+                  ToPixels(static_cast<int32_t>(target.m_height), target.m_scale));
+    if (target.m_format == GL_DEPTH32F_STENCIL8) {
+        const float depth = 1.0f;
+        glClearTexImage(target.m_name, 0, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    } else {
+        glClearTexImage(target.m_name, 0, GL_RGBA, GL_FLOAT, nullptr);
+    }
+}
+
+/** Between two pictures: does what the player has chosen. */
+void ChoosePictureSize() {
+    static const float kScales[] = {1.0f, 1.5f, 2.0f, 3.0f};    // 720, 1080, 1440 and 2160 lines
+    const int wanted = hostSettings_Get(HOST_SETTING_RESOLUTION);
+    if (std::exchange(s_state.m_wantedSize, wanted) != wanted) {
+        s_state.m_size = wanted;
+    }
+    for (;;) {
+        if (std::exchange(s_state.m_lacksMemory, false) && s_state.m_size > 0) {
+            --s_state.m_size;
+            std::fprintf(stderr, "[opengl] there is not enough memory, the picture gets %d lines\n",
+                         ToPixels(kScreenHeight, kScales[s_state.m_size]));
+        }
+        const float scale = kScales[s_state.m_size];
+        if (scale == s_state.m_pictureScale) {
+            break;
+        }
+        s_state.m_pictureScale = scale;
+        for (const auto& [attachments, framebuffer] : std::exchange(s_state.m_framebuffers, {})) {
+            glDeleteFramebuffers(1, &framebuffer);
+        }
+        for (auto& [key, target] : s_state.m_targets) {
+            if (target.m_scale != GetScale(target.m_width, target.m_height)) {
+                glDeleteTextures(1, &target.m_name);
+                CreateTargetTexture(target);
+            }
+        }
+        ResizeTargetTextures();
+    }
+    int width, height;
+    GetWindowSize(width, height);
+    s_state.m_isUpscaled = hostSettings_Get(HOST_SETTING_UPSCALER) != 0 &&
+                           std::min(width, height * 16 / 9) > ToPixels(kScreenWidth, s_state.m_pictureScale);
+}
+
 const Target* GetTarget(D3DResource* pSurface, bool isDepthStencil) {
     if (pSurface == nullptr) {
         return nullptr;
@@ -416,15 +576,8 @@ const Target* GetTarget(D3DResource* pSurface, bool isDepthStencil) {
         target.m_width = size.m_width;
         target.m_height = size.m_height;
         // The game asks for 4 samples for each pixel of the court. They are never made.
-        const GLenum format = isDepthStencil ? GL_DEPTH32F_STENCIL8 : GetTargetFormat(dataFormat);
-        glCreateTextures(GL_TEXTURE_2D, 1, &target.m_name);
-        glTextureStorage2D(target.m_name, 1, format, static_cast<GLsizei>(size.m_width), static_cast<GLsizei>(size.m_height));
-        if (isDepthStencil) {
-            const float depth = 1.0f;
-            glClearTexImage(target.m_name, 0, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
-        } else {
-            glClearTexImage(target.m_name, 0, GL_RGBA, GL_FLOAT, nullptr);
-        }
+        target.m_format = isDepthStencil ? GL_DEPTH32F_STENCIL8 : GetTargetFormat(dataFormat);
+        CreateTargetTexture(target);
     }
     return &target;
 }
@@ -446,12 +599,16 @@ bool BindTargets(const Attachments& attachments) {
         if (pTarget != nullptr) {
             width = std::min(width, pTarget->m_width);
             height = std::min(height, pTarget->m_height);
+            s_state.m_scale = pTarget->m_scale;    // the same for all of them
         }
     };
     std::for_each_n(attachments.m_pColors, 4, limit);
     limit(attachments.m_pDepthStencil);
     if (width == 0x4000) {
         return false;
+    }
+    if (attachments.m_pColors[0] != nullptr) {
+        s_state.m_pLastColor = attachments.m_pColors[0];
     }
     s_state.m_width = width;
     s_state.m_height = height;
@@ -517,6 +674,7 @@ const Program& GetProgram(uint32_t vertexShader, uint32_t pixelShader) {
     program.m_samplers = pVertex->m_glsl.m_samplers;
     if (pPixel != nullptr) {
         program.m_samplers.insert(program.m_samplers.end(), pPixel->m_glsl.m_samplers.begin(), pPixel->m_glsl.m_samplers.end());
+        program.m_pixelConstantCount = pPixel->m_glsl.m_constantCount;
     }
     return program;
 }
@@ -619,52 +777,142 @@ void SetInputs(const hostDrawState& state, const Program& program, SharedConstan
     s_enabled = enabled;
 }
 
-/**
- * A further stream can have fewer vertices than the first, as Solayman's hair has it: behind its end the console reads zeros
- * (github.com/xenia-canary/xenia-canary, src/xenia/gpu/dxbc_shader_translator_fetch.cc).
- */
-void SetStreams(const hostDrawState& state, bool hasOwnVertices, const Program& program, SharedConstants& constants) {
+bool IsInput(const Program& program, const D3DVERTEXELEMENT9& element) {
+    const std::vector<uint8_t>& inputs = program.m_pVertex->m_inputs;
+    return std::find(inputs.begin(), inputs.end(), GetInputNumber(element.m_usage, element.m_usageIndex)) != inputs.end();
+}
+
+/** The shader looks up any vertex of the stream. */
+bool IsIndexed(const Program& program, const D3DVERTEXELEMENT9& element) {
+    return element.m_usage == 0 && element.m_usageIndex < 8 &&
+           (program.m_pVertex->m_indexedVertices >> element.m_usageIndex & 1) != 0;
+}
+
+void ForgetOldStreams() {
     if (s_state.m_hasNewStreams.exchange(false)) {
         s_state.m_streams.clear();
         s_state.m_streamTextures.clear();
     }
+}
+
+/**
+ * The vertices are copied once in each picture. A further stream can have fewer of them than the first, as Solayman's hair has
+ * it: behind its end the console reads zeros
+ * (github.com/xenia-canary/xenia-canary, src/xenia/gpu/dxbc_shader_translator_fetch.cc).
+ */
+const std::pair<const std::pair<uint32_t, uint32_t>, Upload>& GetStream(const hostDrawState& state, const Program& program,
+                                                                        uint32_t number) {
+    const hostDrawState::Stream& first = state.m_streams[0];
+    const hostDrawState::Stream& stream = state.m_streams[number];
+    size_t size = stream.m_size;
+    // The shader looks bones up by their numbers, there is not one for each vertex.
+    const bool isInput = std::any_of(state.m_pVertexElements, state.m_pVertexElements + state.m_vertexElementCount,
+                                     [&](const D3DVERTEXELEMENT9& element) {
+                                         return element.m_stream == number && IsInput(program, element);
+                                     });
+    if (isInput && number != 0 && first.m_stride != 0) {
+        size = std::max<size_t>(size, static_cast<size_t>(first.m_size / first.m_stride) * stream.m_stride);
+    }
+    const auto [found, isNew] = s_state.m_streams.try_emplace({stream.m_address, static_cast<uint32_t>(size)});
+    if (isNew) {
+        // A whole number of vertices from the beginning of the block, so that one call can draw several meshes
+        found->second = TakeUpload(size, std::lcm(kAlignment, static_cast<size_t>(stream.m_stride)));
+        std::memcpy(found->second.m_pMemory, HostPointerTo<const uint8_t>(stream.m_address), stream.m_size);
+        std::memset(found->second.m_pMemory + stream.m_size, 0, size - stream.m_size);
+    }
+    return *found;
+}
+
+void SetStreams(const hostDrawState& state, bool hasOwnVertices, const Program& program, SharedConstants& constants) {
+    static uint32_t s_bound = 1;    // the first one is also set by FinishPendingDraw
+    LastDraw& last = s_state.m_last;
     uint32_t used = 0;
     for (uint32_t i = 0; i < state.m_vertexElementCount; ++i) {
-        used |= 1u << (state.m_pVertexElements[i].m_stream & 0xF);
+        const D3DVERTEXELEMENT9& element = state.m_pVertexElements[i];
+        used |= IsInput(program, element) || IsIndexed(program, element) ? 1u << (element.m_stream & 0xF) : 0;
     }
-    const hostDrawState::Stream& first = state.m_streams[0];
-    for (uint32_t i = hasOwnVertices ? 1 : 0; i < kStreamCount; ++i) {
+    last.m_firstVertex = hasOwnVertices ? 0 : INT32_MAX;
+    for (uint32_t i = 0; i < kStreamCount; ++i) {
         const hostDrawState::Stream& stream = state.m_streams[i];
-        if ((used >> i & 1) == 0 || stream.m_address == 0 || stream.m_stride == 0) {
-            glBindVertexBuffer(i, 0, 0, 0);
+        last.m_strides[i] = 0;
+        if ((used >> i & 1) == 0 || stream.m_address == 0 || stream.m_stride == 0 || (i == 0 && hasOwnVertices)) {
+            if ((s_bound >> i & 1) != 0 && !(i == 0 && hasOwnVertices)) {
+                glBindVertexBuffer(i, 0, 0, 0);
+                s_bound &= ~(1u << i);
+            }
             continue;
         }
-        const size_t needed = i != 0 && first.m_stride != 0
-                                  ? static_cast<size_t>(first.m_size / first.m_stride) * stream.m_stride : 0;
-        const size_t size = std::max<size_t>(stream.m_size, needed);
-        const auto [found, isNew] = s_state.m_streams.try_emplace({stream.m_address, static_cast<uint32_t>(size)});
-        Upload& upload = found->second;
-        if (isNew) {
-            upload = TakeUpload(size);
-            std::memcpy(upload.m_pMemory, HostPointerTo<const uint8_t>(stream.m_address), stream.m_size);
-            std::memset(upload.m_pMemory + stream.m_size, 0, size - stream.m_size);
-        }
-        glBindVertexBuffer(i, upload.m_buffer, upload.m_offset, static_cast<GLsizei>(stream.m_stride));
+        const auto& [key, upload] = GetStream(state, program, i);
+        last.m_streams[i] = upload;
+        last.m_strides[i] = stream.m_stride;
+        last.m_firstVertex = std::min(last.m_firstVertex, static_cast<int32_t>(upload.m_offset / stream.m_stride));
         for (uint32_t j = 0; program.m_pVertex->m_indexedVertices != 0 && j < state.m_vertexElementCount; ++j) {
             const D3DVERTEXELEMENT9& element = state.m_pVertexElements[j];
-            if (element.m_usage == 0 && element.m_stream == i && element.m_usageIndex < 8 &&
-                (program.m_pVertex->m_indexedVertices >> element.m_usageIndex & 1) != 0) {
-                GLuint& texture = s_state.m_streamTextures[found->first];
+            if (element.m_stream == i && IsIndexed(program, element)) {
+                GLuint& texture = s_state.m_streamTextures[key];
                 if (texture == 0) {
                     texture = TakeBufferTexture();
                     glTextureBufferRange(texture, GL_R32F, upload.m_buffer, upload.m_offset,
-                                         static_cast<GLsizeiptr>((size + 3) / 4 * 4));
+                                         static_cast<GLsizeiptr>((key.second + 3) / 4 * 4));
                 }
                 glBindTextureUnit(kIndexedVerticesUnit + element.m_usageIndex, texture);
                 constants.m_indexedVertices[element.m_usageIndex] = {element.m_offset / 4u, stream.m_stride / 4, {}};
             }
         }
     }
+    if (last.m_firstVertex == INT32_MAX) {
+        last.m_firstVertex = 0;    // no stream
+    }
+    s_bound |= hasOwnVertices ? 1 : 0;
+    for (uint32_t i = 0; i < kStreamCount; ++i) {
+        if (last.m_strides[i] != 0) {
+            glBindVertexBuffer(i, last.m_streams[i].m_buffer,
+                               last.m_streams[i].m_offset - static_cast<GLintptr>(last.m_firstVertex) * last.m_strides[i],
+                               static_cast<GLsizei>(last.m_strides[i]));
+            s_bound |= 1u << i;
+        }
+    }
+}
+
+/** The first vertex of the next mesh, counted from where the streams begin that OpenGL has. False: that is not possible. */
+bool FindFirstVertex(const hostDrawState& state, const Program& program, int32_t& firstVertex) {
+    const LastDraw& last = s_state.m_last;
+    firstVertex = -1;
+    for (uint32_t i = 0; i < state.m_vertexElementCount; ++i) {
+        const D3DVERTEXELEMENT9& element = state.m_pVertexElements[i];
+        const bool isIndexed = IsIndexed(program, element);
+        const bool isInput = IsInput(program, element);
+        if (!isIndexed && !isInput) {
+            continue;
+        }
+        const uint32_t number = element.m_stream & 0xF;
+        const hostDrawState::Stream& stream = state.m_streams[number];
+        if (stream.m_address == 0 || stream.m_stride == 0 || stream.m_stride != last.m_strides[number]) {
+            return false;
+        }
+        const Upload& upload = GetStream(state, program, number).second;
+        const int64_t distance = upload.m_offset - last.m_streams[number].m_offset;
+        if (upload.m_buffer != last.m_streams[number].m_buffer || distance % stream.m_stride != 0 ||
+            (isIndexed && distance != 0)) {
+            return false;
+        }
+        if (!isInput) {
+            continue;
+        }
+        const int64_t first = last.m_firstVertex + distance / stream.m_stride;
+        if (first < 0 || (firstVertex >= 0 && first != firstVertex)) {
+            return false;
+        }
+        firstVertex = static_cast<int32_t>(first);
+    }
+    return firstVertex >= 0;
+}
+
+/** rect: in pixels of the game. */
+void SetScissor(const hostRect& rect, float scale) {
+    const GLint left = ToPixels(rect.m_left, scale);
+    const GLint top = ToPixels(rect.m_top, scale);
+    glScissor(left, top, ToPixels(rect.m_right, scale) - left, ToPixels(rect.m_bottom, scale) - top);
 }
 
 /** Puts pixels and the two conventions for the centre of a pixel right. */
@@ -691,11 +939,17 @@ void SetPosition(const hostDrawState& state, SharedConstants& constants) {
         constants.m_positionOffset[0] = -1.0f + half / width;
         constants.m_positionOffset[1] = 1.0f - half / height;
     }
-    const GLint x = static_cast<GLint>(area.m_x);
-    const GLint y = static_cast<GLint>(area.m_y);
-    glViewport(x, y, static_cast<GLsizei>(area.m_width), static_cast<GLsizei>(area.m_height));
-    glScissor(x, y, static_cast<GLsizei>(area.m_width), static_cast<GLsizei>(area.m_height));
+    // The offsets above stay half a pixel of the game: its shaders count on that when they read another target.
+    const float scale = s_state.m_scale;
+    glViewportIndexedf(0, static_cast<float>(area.m_x) * scale, static_cast<float>(area.m_y) * scale,
+                       static_cast<float>(area.m_width) * scale, static_cast<float>(area.m_height) * scale);
+    const GLint left = static_cast<GLint>(area.m_x);
+    const GLint top = static_cast<GLint>(area.m_y);
+    SetScissor({left, top, left + static_cast<GLint>(area.m_width), top + static_cast<GLint>(area.m_height)}, scale);
     glDepthRangef(area.m_minZ, area.m_maxZ);
+    constants.m_positionStep = 1.0f / scale;
+    constants.m_pictureSize[0] = static_cast<float>(kScreenWidth) * s_state.m_pictureScale;
+    constants.m_pictureSize[1] = static_cast<float>(kScreenHeight) * s_state.m_pictureScale;
 }
 
 void SetTextures(const hostDrawState& state, const Program& program) {
@@ -816,15 +1070,64 @@ void SetAlphaTest(const uint32_t* pRenderStates, SharedConstants& constants) {
     }
 }
 
-void FinishTileClears();
+/** Before each drawing call: also one that draws nothing has new constants, and the game sends them only once. */
+void ForgetOldConstants(const hostDrawState& state) {
+    s_state.m_vertexConstants.m_isOld |= state.m_hasNewVertexConstants;
+    s_state.m_pixelConstants.m_isOld |= state.m_hasNewPixelConstants;
+}
+
+/**
+ * Whether PrepareToDraw would set everything as it is, but for the vertices. So the calls differ in nothing that the shaders
+ * read. Clears and resolves finish the calls that wait. After a fence, or when the game says that it has written to them,
+ * vertices are copied anew; the calls that wait keep the copies from before.
+ */
+bool NeedsSameState(const hostDrawState& state) {
+    const LastDraw& last = s_state.m_last;
+    if (!s_state.m_mergesDraws || s_state.m_vertexConstants.m_isOld || s_state.m_pixelConstants.m_isOld ||
+        state.m_vertexShader != last.m_vertexShader ||
+        state.m_pixelShader != last.m_pixelShader || state.m_booleans != last.m_booleans ||
+        state.m_vertexElementCount != last.m_elements.size() ||
+        std::memcmp(&state.m_viewport, &last.m_viewport, sizeof(last.m_viewport)) != 0 ||
+        std::memcmp(state.m_pRenderStates, last.m_renderStates, sizeof(last.m_renderStates)) != 0 ||
+        std::memcmp(state.m_pClipPlanes, last.m_clipPlanes, sizeof(last.m_clipPlanes)) != 0 ||
+        std::memcmp(state.m_pVertexElements, last.m_elements.data(), last.m_elements.size() * sizeof(D3DVERTEXELEMENT9)) != 0) {
+        return false;
+    }
+    for (const GlslShader::Sampler& sampler : GetProgram(state.m_vertexShader, state.m_pixelShader).m_samplers) {
+        const uint8_t slot = sampler.m_slot;
+        if (state.m_ppTextures[slot] != last.m_pTextures[slot] ||
+            (state.m_ppTextures[slot] != nullptr && !IsUnchanged(state.m_ppTextures[slot])) ||
+            std::memcmp(state.m_pSamplerStates[slot], last.m_samplerStates[slot], sizeof(last.m_samplerStates[slot])) != 0) {
+            return false;
+        }
+    }
+    const Attachments attachments = GetAttachments(state);
+    return !(attachments < last.m_attachments) && !(last.m_attachments < attachments);
+}
+
+void KeepState(const hostDrawState& state, const Attachments& attachments) {
+    LastDraw& last = s_state.m_last;
+    last.m_attachments = attachments;
+    last.m_vertexShader = state.m_vertexShader;
+    last.m_pixelShader = state.m_pixelShader;
+    last.m_booleans = state.m_booleans;
+    last.m_viewport = state.m_viewport;
+    std::memcpy(last.m_renderStates, state.m_pRenderStates, sizeof(last.m_renderStates));
+    std::memcpy(last.m_samplerStates, state.m_pSamplerStates, sizeof(last.m_samplerStates));
+    std::copy_n(state.m_ppTextures, std::size(last.m_pTextures), last.m_pTextures);
+    std::memcpy(last.m_clipPlanes, state.m_pClipPlanes, sizeof(last.m_clipPlanes));
+    last.m_elements.assign(state.m_pVertexElements, state.m_pVertexElements + state.m_vertexElementCount);
+}
+
+void FinishClears(const Attachments& attachments);
 void FinishPendingDraw();
 
 /** Sets everything but the vertices of hostRenderer_DrawVertices. False if nothing can be drawn. */
 bool PrepareToDraw(const hostDrawState& state, bool hasOwnVertices) {
     const auto get = [&state](uint32_t renderState) { return state.m_pRenderStates[renderState / 4]; };
     ++s_state.m_drawCount;
-    FinishTileClears();
     const Attachments attachments = GetAttachments(state);
+    FinishClears(attachments);
     const Program& program = GetProgram(state.m_vertexShader, state.m_pixelShader);
     if (program.m_name == 0 || !BindTargets(attachments)) {
         ++s_state.m_skippedCount;
@@ -862,15 +1165,22 @@ bool PrepareToDraw(const hostDrawState& state, bool hasOwnVertices) {
     const auto bind = [](GLuint binding, const Upload& upload, size_t size) {
         glBindBufferRange(GL_UNIFORM_BUFFER, binding, upload.m_buffer, upload.m_offset, static_cast<GLsizeiptr>(size));
     };
-    if (s_state.m_vertexConstants.m_buffer == 0 || state.m_hasNewVertexConstants) {
-        s_state.m_vertexConstants = UploadBytes(state.m_pVertexConstants, kConstantsSize);
-    }
-    if (s_state.m_pixelConstants.m_buffer == 0 || state.m_hasNewPixelConstants) {
-        s_state.m_pixelConstants = UploadBytes(state.m_pPixelConstants, kConstantsSize);
-    }
-    bind(kVertexConstantsBinding, s_state.m_vertexConstants, kConstantsSize);
-    bind(kPixelConstantsBinding, s_state.m_pixelConstants, kConstantsSize);
+    // Only as many as the shader reads: before each call the PS5's library goes through all bytes that are bound.
+    const auto bindConstants = [&bind](GLuint binding, Constants& kept, const void* pConstants, uint32_t count) {
+        const size_t size = (s_state.m_hasFewConstants ? count : 256) * sizeof(float[4]);
+        if (kept.m_isOld || kept.m_size < size) {
+            kept = {size != 0 ? UploadBytes(pConstants, size) : Upload{}, size, false};
+        }
+        if (size != 0) {    // 0: no pixel shader
+            bind(binding, kept.m_upload, size);
+        }
+    };
+    bindConstants(kVertexConstantsBinding, s_state.m_vertexConstants, state.m_pVertexConstants,
+                  program.m_pVertex->m_constantCount);
+    bindConstants(kPixelConstantsBinding, s_state.m_pixelConstants, state.m_pPixelConstants,
+                  program.m_pixelConstantCount);
     bind(kSharedConstantsBinding, UploadBytes(&constants, sizeof(constants)), sizeof(constants));
+    KeepState(state, attachments);
     return true;
 }
 
@@ -902,6 +1212,11 @@ std::vector<uint32_t> MakeTriangles(uint32_t primitive, uint32_t count, GetIndex
     std::vector<uint32_t> triangles;
     const auto add = [&triangles](uint32_t a, uint32_t b, uint32_t c) { triangles.insert(triangles.end(), {a, b, c}); };
     switch (primitive) {
+    case kTriangles:
+        for (uint32_t i = 0; i + 2 < count; i += 3) {
+            add(getIndex(i), getIndex(i + 1), getIndex(i + 2));
+        }
+        break;
     case kQuads:
         for (uint32_t i = 0; i + 3 < count; i += 4) {
             add(getIndex(i), getIndex(i + 1), getIndex(i + 2));
@@ -969,50 +1284,105 @@ void DrawElements(GLenum type, uint32_t count, bool isLong, const Upload& indice
 }
 
 template <typename Index>
-void DrawStrips(uint32_t address, uint32_t count, bool isTriangles, int32_t baseVertex) {
+const StripList& GetStripList(uint32_t address, uint32_t count, bool isTriangles) {
     constexpr size_t kMostBytes = 64 << 20;
     constexpr uint32_t kMostChanges = 3;
-    const Index* const pIndices = HostPointerTo<const Index>(address);
-    const size_t size = count * sizeof(Index);
-    const GLenum type = isTriangles ? GL_TRIANGLES : GL_LINES;
-    StripList& kept = s_state.m_stripLists[{address, count, sizeof(Index) * 2 + isTriangles}];
-    if (kept.m_buffer == 0 || std::memcmp(kept.m_source.data(), pIndices, size) != 0) {
-        const std::vector<Index> list = SplitStrips(pIndices, count, isTriangles);
-        const size_t listSize = list.size() * sizeof(Index);
-        glDeleteBuffers(1, &kept.m_buffer);     // OpenGL keeps it until it has been drawn
-        kept.m_buffer = 0;
-        kept.m_count = static_cast<uint32_t>(list.size());
-        if (list.empty()) {
-            return;
-        }
-        if (++kept.m_changes > kMostChanges) {
-            DrawElements(type, kept.m_count, sizeof(Index) == 4, UploadBytes(list.data(), listSize), baseVertex);
-            return;
-        }
-        const uint8_t* const pBytes = reinterpret_cast<const uint8_t*>(pIndices);
-        kept.m_source.assign(pBytes, pBytes + size);
-        glCreateBuffers(1, &kept.m_buffer);
-        glNamedBufferStorage(kept.m_buffer, static_cast<GLsizeiptr>(listSize), list.data(), 0);
-        s_state.m_stripBytes += size + listSize;
-    }
-    DrawElements(type, kept.m_count, sizeof(Index) == 4, {kept.m_buffer, 0, nullptr}, baseVertex);
     if (s_state.m_stripBytes > kMostBytes) {    // those of other courts and players are in there too
+        FinishPendingDraw();
         for (const auto& [key, list] : s_state.m_stripLists) {
             glDeleteBuffers(1, &list.m_buffer);
         }
         s_state.m_stripLists.clear();
         s_state.m_stripBytes = 0;
     }
+    const Index* const pIndices = HostPointerTo<const Index>(address);
+    const size_t size = count * sizeof(Index);
+    StripList& kept = s_state.m_stripLists[{address, count, sizeof(Index) * 2 + isTriangles}];
+    if (kept.m_buffer != 0 && std::memcmp(kept.m_source.data(), pIndices, size) == 0) {
+        return kept;
+    }
+    FinishPendingDraw();    // it can need the old one
+    if (kept.m_buffer != 0) {
+        glDeleteBuffers(1, &kept.m_buffer);     // OpenGL keeps it until it has been drawn
+        kept.m_buffer = 0;
+    }
+    const std::vector<Index> list = SplitStrips(pIndices, count, isTriangles);
+    const uint8_t* const pList = reinterpret_cast<const uint8_t*>(list.data());
+    const size_t listSize = list.size() * sizeof(Index);
+    kept.m_count = static_cast<uint32_t>(list.size());
+    kept.m_list.assign(pList, pList + listSize);
+    if (list.empty()) {
+        return kept;
+    }
+    const auto [lowest, highest] = std::minmax_element(list.begin(), list.end());
+    kept.m_lowest = *lowest;
+    kept.m_highest = *highest;
+    if (++kept.m_changes <= kMostChanges) {
+        const uint8_t* const pBytes = reinterpret_cast<const uint8_t*>(pIndices);
+        kept.m_source.assign(pBytes, pBytes + size);
+        glCreateBuffers(1, &kept.m_buffer);
+        glNamedBufferStorage(kept.m_buffer, static_cast<GLsizeiptr>(listSize), pList, 0);
+        s_state.m_stripBytes += size + listSize * 2;
+    }
+    return kept;
+}
+
+void DrawList(GLenum type, bool isLong, const StripList& list, int32_t baseVertex) {
+    const Upload indices = list.m_buffer != 0 ? Upload{list.m_buffer, 0, nullptr}
+                                              : UploadBytes(list.m_list.data(), list.m_list.size());
+    DrawElements(type, list.m_count, isLong, indices, baseVertex);
+}
+
+/** Together with the calls before it, if it needs the same state. */
+void DrawTriangleStrips(const hostDrawState& state, const StripList& list, int32_t baseVertex) {
+    // The indices have 16 bits, and the last value can mean the end of a strip. And before each call the PS5's library goes
+    // through all memory between its first and its last vertex: 0.5 MB take it 0.02 ms, a call of its own 0.03 ms.
+    constexpr int32_t kMostVertices = 0xFFFF;
+    constexpr int64_t kMostUnusedBytes = 512 << 10;
+    PendingDraw& draw = s_state.m_pending;
+    const auto add = [&](int32_t firstVertex) {
+        firstVertex += baseVertex;
+        const int32_t lowest = std::min(draw.m_lowest, firstVertex + static_cast<int32_t>(list.m_lowest));
+        const int32_t highest = std::max(draw.m_highest, firstVertex + static_cast<int32_t>(list.m_highest));
+        if (!draw.m_strips.empty()) {
+            const uint32_t* const pStrides = s_state.m_last.m_strides;
+            const int64_t unused = static_cast<int64_t>(highest) - lowest - (draw.m_highest - draw.m_lowest) -
+                                   (list.m_highest - list.m_lowest);
+            if (highest - lowest >= kMostVertices ||
+                unused * std::accumulate(pStrides, pStrides + kStreamCount, 0) > kMostUnusedBytes) {
+                return false;
+            }
+        }
+        draw.m_strips.push_back({&list, firstVertex});
+        draw.m_lowest = lowest;
+        draw.m_highest = highest;
+        return true;
+    };
+    int32_t firstVertex;
+    if (draw.m_isWaiting && !draw.m_strips.empty() && NeedsSameState(state) &&
+        FindFirstVertex(state, GetProgram(state.m_vertexShader, state.m_pixelShader), firstVertex) && add(firstVertex)) {
+        ++s_state.m_drawCount;
+        ++s_state.m_mergedCount;
+        return;
+    }
+    FinishPendingDraw();
+    if (PrepareToDraw(state, false) && list.m_count != 0) {
+        draw.m_strips.clear();
+        draw.m_lowest = INT32_MAX;
+        draw.m_highest = INT32_MIN;
+        draw.m_isWaiting = add(s_state.m_last.m_firstVertex);
+    }
 }
 
 /** The position is a sum of the others because a rectangle on the screen is meant. */
 void CompleteRectangles(PendingDraw& draw) {
     const uint32_t stride = draw.m_stride;
+    uint8_t* const pVertices = draw.m_vertices.data() + static_cast<size_t>(draw.m_first) * stride;
     for (uint32_t i = 0; i < draw.m_count / 3; ++i) {
-        const uint8_t* const pCorners = draw.m_vertices.data() + static_cast<size_t>(i) * 3 * stride;
-        uint8_t* const pFourth = draw.m_vertices.data() + static_cast<size_t>(draw.m_count + i) * stride;
+        const uint8_t* const pCorners = pVertices + static_cast<size_t>(i) * 3 * stride;
+        uint8_t* const pFourth = pVertices + static_cast<size_t>(draw.m_count + i) * stride;
         std::memcpy(pFourth, pCorners + stride, stride);
-        for (const D3DVERTEXELEMENT9& element : draw.m_elements) {
+        for (const D3DVERTEXELEMENT9& element : s_state.m_last.m_elements) {
             const VertexFormat* const pFormat = FindVertexFormat(element.m_type);
             for (uint32_t part = 0; pFormat != nullptr && part < pFormat->m_floatCount; ++part) {
                 float corners[3];
@@ -1026,37 +1396,102 @@ void CompleteRectangles(PendingDraw& draw) {
     }
 }
 
-/** Every command begins with it: the vertices of the last hostRenderer_DrawVertices are there now. */
+/** The vertices of the last hostRenderer_DrawVertices are there now. */
+void AddTriangles(PendingDraw& draw) {
+    if (draw.m_primitiveType == kRectangles) {
+        CompleteRectangles(draw);
+    }
+    for (const uint32_t index : MakeTriangles(draw.m_primitiveType, draw.m_count, [](uint32_t i) { return i; })) {
+        draw.m_triangles.push_back(draw.m_first + index);
+    }
+}
+
+void FinishStrips(const PendingDraw& draw) {
+    const PendingDraw::Strips& first = draw.m_strips[0];
+    if (draw.m_strips.size() == 1) {
+        DrawList(GL_TRIANGLES, false, *first.m_pList, first.m_firstVertex);
+        return;
+    }
+    uint32_t count = 0;
+    for (const PendingDraw::Strips& strips : draw.m_strips) {
+        count += strips.m_pList->m_count;
+    }
+    const Upload indices = TakeUpload(count * sizeof(uint16_t));
+    uint16_t* pTo = reinterpret_cast<uint16_t*>(indices.m_pMemory);
+    for (const PendingDraw::Strips& strips : draw.m_strips) {
+        const uint16_t* const pFrom = reinterpret_cast<const uint16_t*>(strips.m_pList->m_list.data());
+        const int32_t distance = strips.m_firstVertex - draw.m_lowest;
+        pTo = std::transform(pFrom, pFrom + strips.m_pList->m_count, pTo,
+                             [distance](uint16_t index) { return static_cast<uint16_t>(index + distance); });
+    }
+    DrawElements(GL_TRIANGLES, count, false, indices, draw.m_lowest);
+}
+
+/** Every command begins with it, unless it is a drawing call that needs the same state. */
 void FinishPendingDraw() {
     PendingDraw& draw = s_state.m_pending;
     if (!std::exchange(draw.m_isWaiting, false)) {
         return;
     }
-    if (draw.m_primitiveType == kRectangles) {
-        CompleteRectangles(draw);
+    if (!draw.m_strips.empty()) {
+        FinishStrips(draw);
+        return;
+    }
+    GLenum type;
+    const bool isWhole = GetPrimitiveType(draw.m_primitiveType, type) && draw.m_first == 0;
+    if (!isWhole) {
+        AddTriangles(draw);
     }
     const Upload vertices = UploadBytes(draw.m_vertices.data(), draw.m_vertices.size());
     glBindVertexBuffer(0, vertices.m_buffer, vertices.m_offset, static_cast<GLsizei>(draw.m_stride));
-    GLenum type;
-    if (GetPrimitiveType(draw.m_primitiveType, type)) {
+    if (isWhole) {
         glDrawArrays(type, 0, static_cast<GLsizei>(draw.m_count));
-        return;
-    }
-    const std::vector<uint32_t> triangles = MakeTriangles(draw.m_primitiveType, draw.m_count, [](uint32_t i) { return i; });
-    if (!triangles.empty()) {
-        DrawElements(type, static_cast<uint32_t>(triangles.size()), true,
-                     UploadBytes(triangles.data(), triangles.size() * sizeof(uint32_t)), 0);
+    } else if (!draw.m_triangles.empty()) {
+        DrawElements(type, static_cast<uint32_t>(draw.m_triangles.size()), true,
+                     UploadBytes(draw.m_triangles.data(), draw.m_triangles.size() * sizeof(uint32_t)), 0);
     }
 }
 
 // ── Copies and clears ────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** glClearBuffer takes the PS5's library two calls for colour and depth, and small targets its processor. So this draws. */
+void ClearWithTriangle(const Clear& clear) {
+    glViewport(0, 0, ToPixels(static_cast<int32_t>(s_state.m_width), s_state.m_scale),
+               ToPixels(static_cast<int32_t>(s_state.m_height), s_state.m_scale));
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_CLIP_DISTANCE0);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glUseProgram(clear.m_colorMask != 0 ? s_state.m_fill : s_state.m_fillDepth);
+    glProgramUniform4fv(s_state.m_fill, 0, 1, clear.m_color);
+    SetColorMask(0, clear.m_colorMask);
+    for (GLint i = 1; i < 4; ++i) {
+        SetColorMask(static_cast<GLuint>(i), clear.m_colorMask);
+        if (clear.m_attachments.m_pColors[i] != nullptr) {
+            glClearBufferfv(GL_COLOR, i, clear.m_color);
+        }
+        SetColorMask(static_cast<GLuint>(i), 0);
+    }
+    Enable(GL_DEPTH_TEST, clear.m_clearsDepth);
+    glDepthFunc(GL_ALWAYS);
+    glDepthMask(GL_TRUE);
+    glDepthRangef(clear.m_depth, clear.m_depth);
+    Enable(GL_STENCIL_TEST, clear.m_clearsStencil);
+    glStencilFunc(GL_ALWAYS, static_cast<GLint>(clear.m_stencil & 0xFF), 0xFF);
+    glStencilOp(GL_REPLACE, GL_REPLACE, GL_REPLACE);
+    glStencilMask(0xFF);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
 void ClearNow(const Clear& clear) {
     if (!BindTargets(clear.m_attachments)) {
         return;
     }
-    const hostRect& rect = clear.m_rect;
-    glScissor(rect.m_left, rect.m_top, rect.m_right - rect.m_left, rect.m_bottom - rect.m_top);
+    SetScissor(clear.m_rect, s_state.m_scale);
+    if (s_state.m_clearsFast) {
+        ClearWithTriangle(clear);
+        return;
+    }
     for (GLint i = 0; clear.m_colorMask != 0 && i < 4; ++i) {
         if (clear.m_attachments.m_pColors[i] != nullptr) {
             SetColorMask(static_cast<GLuint>(i), clear.m_colorMask);
@@ -1078,13 +1513,52 @@ void ClearNow(const Clear& clear) {
     }
 }
 
-void FinishTileClears() {
-    for (const Clear& clear : std::exchange(s_state.m_tileClears, {})) {
-        ClearNow(clear);
+bool HasCommonTarget(const Attachments& a, const Attachments& b) {
+    for (const Target* const pColor : a.m_pColors) {
+        if (pColor != nullptr && std::find(b.m_pColors, b.m_pColors + 4, pColor) != b.m_pColors + 4) {
+            return true;
+        }
     }
+    return a.m_pDepthStencil != nullptr && a.m_pDepthStencil == b.m_pDepthStencil;
 }
 
-/** A triangle over the whole area with one of the renderer's own shaders. */
+/** Before the targets are used. */
+void FinishClears(const Attachments& attachments) {
+    std::vector<Clear>& clears = s_state.m_clears;
+    const auto last = std::find_if(clears.rbegin(), clears.rend(),
+                                   [&](const Clear& clear) { return HasCommonTarget(clear.m_attachments, attachments); });
+    const Target* const pLastColor = s_state.m_pLastColor;
+    std::for_each(clears.begin(), last.base(), ClearNow);
+    s_state.m_pLastColor = pLastColor;
+    clears.erase(clears.begin(), last.base());
+}
+
+/** Nothing of the older one is left after the newer one. */
+bool Replaces(const Clear& newer, const Clear& older) {
+    const auto covers = [&](const Target* pTarget) {
+        return newer.m_rect.m_left <= std::max(older.m_rect.m_left, 0) && newer.m_rect.m_top <= std::max(older.m_rect.m_top, 0) &&
+               newer.m_rect.m_right >= std::min(older.m_rect.m_right, static_cast<int32_t>(pTarget->m_width)) &&
+               newer.m_rect.m_bottom >= std::min(older.m_rect.m_bottom, static_cast<int32_t>(pTarget->m_height));
+    };
+    for (int i = 0; i < 4; ++i) {
+        const Target* const pColor = older.m_attachments.m_pColors[i];
+        if (pColor != nullptr && (pColor != newer.m_attachments.m_pColors[i] || newer.m_colorMask != 0xF || !covers(pColor))) {
+            return false;
+        }
+    }
+    const Target* const pDepthStencil = older.m_attachments.m_pDepthStencil;
+    return pDepthStencil == nullptr ||
+           (pDepthStencil == newer.m_attachments.m_pDepthStencil && covers(pDepthStencil) &&
+            newer.m_clearsDepth >= older.m_clearsDepth && newer.m_clearsStencil >= older.m_clearsStencil);
+}
+
+}  // namespace
+
+GLuint MakeCoverProgram(const char* pPixelText, const char* pName) {
+    static const GLuint s_cover = CompileShader(GL_VERTEX_SHADER, kCoverText, "cover");
+    return LinkProgram(s_cover, CompileShader(GL_FRAGMENT_SHADER, pPixelText, pName));
+}
+
 void Cover(GLuint program, GLint x, GLint y, GLsizei width, GLsizei height) {
     static const uint32_t kNoStates[97] = {};
     glUseProgram(program);
@@ -1099,6 +1573,8 @@ void Cover(GLuint program, GLint x, GLint y, GLsizei width, GLsizei height) {
     glDepthRangef(0.0f, 1.0f);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
+
+namespace {
 
 // ── Checks ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1139,18 +1615,66 @@ void SavePicture(uint32_t number, int width, int height) {
 
 }  // namespace
 
+bool CreateStorage(GLuint texture, GLsizei levels, GLenum format, GLsizei width, GLsizei height) {
+    glGetError();    // an old one
+    glTextureStorage2D(texture, levels, format, width, height);
+    if (glGetError() == GL_OUT_OF_MEMORY) {
+        s_state.m_lacksMemory = true;
+        return false;
+    }
+    return true;
+}
+
+void CopyPixels(GLuint from, GLuint to, GLsizei width, GLsizei height, float scale) {
+    static const GLint kChannels[] = {GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA};    // as they are in the memory
+    glTextureParameteriv(from, GL_TEXTURE_SWIZZLE_RGBA, kChannels);
+    glNamedFramebufferTexture(s_state.m_copyFramebuffer, GL_COLOR_ATTACHMENT0, to, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s_state.m_copyFramebuffer);
+    glBindTextureUnit(0, from);
+    glBindSampler(0, 0);
+    glProgramUniform3f(s_state.m_copyColor, 0, 0.0f, 0.0f, scale);
+    glProgramUniform4i(s_state.m_copyColor, 1, 0, 1, 2, 3);
+    Cover(s_state.m_copyColor, 0, 0, width, height);
+}
+
+float GetScale(uint32_t width, uint32_t height) {
+    return width == kScreenWidth && height == kScreenHeight ? s_state.m_pictureScale : 1.0f;
+}
+
 }  // namespace opengl
 
 // ── The interface ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 using namespace opengl;
 
-bool hostScene_ReplacesMotionBlur() {
-    static const bool s_isLeftOut = [] {
-        const char* const pText = std::getenv("TT_MOTION_BLUR");
-        return pText != nullptr && std::strcmp(pText, "0") == 0;
-    }();
-    return s_isLeftOut;
+static bool IsMotionBlurOff() {
+    static const char* const s_pText = std::getenv("TT_MOTION_BLUR");
+    return s_pText != nullptr ? std::strcmp(s_pText, "0") == 0 : hostSettings_Get(HOST_SETTING_MOTION_BLUR) == 0;
+}
+
+/** Changes only between two pictures: the game asks several times while it draws one. */
+static std::atomic<bool>& GetMotionBlurOff() {
+    static std::atomic<bool> s_isOff = IsMotionBlurOff();
+    return s_isOff;
+}
+
+bool hostScene_ReplacesMotionBlur() { return GetMotionBlurOff(); }
+
+/** The court and its effects are finished; texts and menus come after this. */
+void hostScene_KeepPicture() {
+    std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
+    if (!UseContext()) {
+        return;
+    }
+    FinishPendingDraw();
+    const Target* const pTarget = s_state.m_pLastColor;
+    if (pTarget != nullptr && pTarget->m_width == kScreenWidth && pTarget->m_height == kScreenHeight) {
+        FinishClears({{pTarget}, nullptr});
+        DrawEffects(pTarget->m_name, pTarget->m_format, ToPixels(kScreenWidth, pTarget->m_scale),
+                    ToPixels(kScreenHeight, pTarget->m_scale), pTarget->m_scale > 1.0f,
+                    s_state.m_isUpscaled ? 0 : hostSettings_Get(HOST_SETTING_SHARPENING));
+    }
 }
 
 uint32_t hostRenderer_AddShader(const void* pContainer, size_t size) {
@@ -1167,23 +1691,30 @@ uint32_t hostRenderer_AddShader(const void* pContainer, size_t size) {
 void hostRenderer_DrawIndexed(const hostDrawState& state, uint32_t primitiveType, int32_t baseVertex,
                               uint32_t firstIndex, uint32_t indexCount) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
+    ForgetOldConstants(state);
     if (state.m_indexAddress == 0 || indexCount == 0 || !UseContext()) {
+        return;
+    }
+    ForgetOldStreams();
+    const bool isLong = state.m_hasLongIndices;
+    const uint32_t indexSize = isLong ? 4 : 2;
+    const uint32_t address = state.m_indexAddress + firstIndex * indexSize;
+    if (primitiveType == kTriangleStrip && !isLong) {
+        DrawTriangleStrips(state, GetStripList<uint16_t>(address, indexCount, true), baseVertex);
         return;
     }
     FinishPendingDraw();
     if (!PrepareToDraw(state, false)) {
         return;
     }
-    const bool isLong = state.m_hasLongIndices;
-    const uint32_t indexSize = isLong ? 4 : 2;
-    const uint32_t address = state.m_indexAddress + firstIndex * indexSize;
+    baseVertex += s_state.m_last.m_firstVertex;
     GLenum type;
     if (primitiveType == kTriangleStrip || primitiveType == kLineStrip) {
-        if (isLong) {
-            DrawStrips<uint32_t>(address, indexCount, primitiveType == kTriangleStrip, baseVertex);
-        } else {
-            DrawStrips<uint16_t>(address, indexCount, primitiveType == kTriangleStrip, baseVertex);
-        }
+        const bool isTriangles = primitiveType == kTriangleStrip;
+        DrawList(isTriangles ? GL_TRIANGLES : GL_LINES, isLong,
+                 isLong ? GetStripList<uint32_t>(address, indexCount, isTriangles)
+                        : GetStripList<uint16_t>(address, indexCount, isTriangles), baseVertex);
         return;
     }
     if (GetPrimitiveType(primitiveType, type)) {
@@ -1202,6 +1733,8 @@ void hostRenderer_DrawIndexed(const hostDrawState& state, uint32_t primitiveType
 
 void* hostRenderer_DrawVertices(const hostDrawState& state, uint32_t primitiveType, uint32_t count, uint32_t stride) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
+    ForgetOldConstants(state);
     PendingDraw& draw = s_state.m_pending;
     const uint32_t cornerCount = primitiveType == kRectangles ? count / 3 : 0;
     const size_t size = static_cast<size_t>(count + cornerCount) * stride + 1;
@@ -1210,32 +1743,48 @@ void* hostRenderer_DrawVertices(const hostDrawState& state, uint32_t primitiveTy
         s_pUnused = std::realloc(s_pUnused, size);
         return s_pUnused;
     }
-    FinishPendingDraw();
-    draw.m_vertices.resize(size);
-    if (count == 0 || !PrepareToDraw(state, true)) {
-        return draw.m_vertices.data();
+    const auto usesOtherStreams = [&state] {
+        return std::any_of(state.m_pVertexElements, state.m_pVertexElements + state.m_vertexElementCount,
+                           [](const D3DVERTEXELEMENT9& element) { return element.m_stream != 0; });
+    };
+    if (draw.m_isWaiting && draw.m_strips.empty() && count != 0 && stride == draw.m_stride && primitiveType >= kTriangles &&
+        draw.m_primitiveType >= kTriangles && (primitiveType == kRectangles) == (draw.m_primitiveType == kRectangles) &&
+        !usesOtherStreams() && NeedsSameState(state)) {
+        AddTriangles(draw);
+        draw.m_first += draw.m_count + (primitiveType == kRectangles ? draw.m_count / 3 : 0);
+        ++s_state.m_drawCount;
+        ++s_state.m_mergedCount;
+    } else {
+        FinishPendingDraw();
+        ForgetOldStreams();
+        draw.m_vertices.resize(size);
+        if (count == 0 || !PrepareToDraw(state, true)) {
+            return draw.m_vertices.data();
+        }
+        if (cornerCount != 0) {
+            glDisable(GL_CULL_FACE);    // the console does not cull rectangles
+        }
+        draw.m_isWaiting = true;
+        draw.m_strips.clear();
+        draw.m_triangles.clear();
+        draw.m_first = 0;
+        draw.m_stride = stride;
     }
-    if (cornerCount != 0) {
-        glDisable(GL_CULL_FACE);    // the console does not cull rectangles
-    }
-    draw.m_isWaiting = true;
     draw.m_primitiveType = primitiveType;
     draw.m_count = count;
-    draw.m_stride = stride;
-    draw.m_elements.assign(state.m_pVertexElements, state.m_pVertexElements + state.m_vertexElementCount);
-    return draw.m_vertices.data();
+    const size_t place = static_cast<size_t>(draw.m_first) * stride;
+    draw.m_vertices.resize(place + size);
+    return draw.m_vertices.data() + place;
 }
 
 void hostRenderer_Clear(const hostDrawState& state, const hostRect& rect, uint32_t colorMask, bool clearsDepth,
                         bool clearsStencil, const float* pColor, float depth, uint32_t stencil) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
     if (!UseContext()) {
         return;
     }
     FinishPendingDraw();
-    if (rect.m_top <= 0) {
-        FinishTileClears();    // the first tile, or everything
-    }
     Clear clear = {GetAttachments(state), rect, colorMask, clearsDepth, clearsStencil,
                    {pColor[0], pColor[1], pColor[2], pColor[3]}, depth, stencil};
     if (colorMask == 0) {
@@ -1244,18 +1793,26 @@ void hostRenderer_Clear(const hostDrawState& state, const hostRect& rect, uint32
     if (!clearsDepth && !clearsStencil) {
         clear.m_attachments.m_pDepthStencil = nullptr;
     }
-    // All tiles are drawn at once. The clear of one of them must not come before the copy of the whole picture.
-    if (s_state.m_tiledWidth != 0 &&
-        (rect.m_top > 0 || rect.m_bottom < static_cast<int32_t>(s_state.m_tiledHeight))) {
-        s_state.m_tileClears.push_back(clear);
-    } else {
-        ClearNow(clear);
+    if (clear.m_attachments.m_pColors[0] != nullptr) {
+        s_state.m_pLastColor = clear.m_attachments.m_pColors[0];
+    }
+    // The game clears each target after it has copied it and often again before the next use, and all tiles after the copy of
+    // the first one, which here is the whole picture. So a clear waits until its targets are used.
+    std::vector<Clear>& clears = s_state.m_clears;
+    clears.erase(std::remove_if(clears.begin(), clears.end(), [&](const Clear& older) { return Replaces(clear, older); }),
+                 clears.end());
+    clears.push_back(clear);
+    const bool isTile = s_state.m_tiledWidth != 0 &&
+                        (rect.m_top > 0 || rect.m_bottom < static_cast<int32_t>(s_state.m_tiledHeight));
+    if (!s_state.m_clearsFast && !isTile) {
+        FinishClears(clear.m_attachments);
     }
 }
 
 void hostRenderer_Resolve(const hostDrawState& state, uint32_t source, const hostRect* pRect, D3DResource* pResource,
                           int32_t destinationX, int32_t destinationY, uint32_t level, uint32_t face) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
     if (!UseContext()) {
         return;
     }
@@ -1273,7 +1830,9 @@ void hostRenderer_Resolve(const hostDrawState& state, uint32_t source, const hos
     if (isTile && pRect->m_top > 0) {
         return;
     }
-    FinishTileClears();
+    Attachments used{};
+    (isDepth ? used.m_pDepthStencil : used.m_pColors[0]) = pTarget;
+    FinishClears(used);
     const int32_t width = static_cast<int32_t>(std::max(pTexture->m_width >> level, 1u));
     const int32_t height = static_cast<int32_t>(std::max(pTexture->m_height >> level, 1u));
     hostRect rect = {0, 0, static_cast<int32_t>(pTarget->m_width), static_cast<int32_t>(pTarget->m_height)};
@@ -1297,11 +1856,16 @@ void hostRenderer_Resolve(const hostDrawState& state, uint32_t source, const hos
     glBindTextureUnit(0, pTarget->m_name);
     glBindSampler(0, 0);
     const GLuint program = isDepth ? s_state.m_copyDepth : s_state.m_copyColor;
-    glProgramUniform2i(program, 0, rect.m_left - destinationX, rect.m_top - destinationY);
+    // Both can have more pixels than the game knows of.
+    const float to = pTexture->m_scale;
+    glProgramUniform3f(program, 0, static_cast<float>(rect.m_left - destinationX) * pTarget->m_scale,
+                       static_cast<float>(rect.m_top - destinationY) * pTarget->m_scale, pTarget->m_scale / to);
     if (!isDepth) {
         glProgramUniform4iv(program, 1, 1, pTexture->m_targetChannels);
     }
-    Cover(program, area.m_left, area.m_top, area.m_right - area.m_left, area.m_bottom - area.m_top);
+    const GLint left = ToPixels(area.m_left, to);
+    const GLint top = ToPixels(area.m_top, to);
+    Cover(program, left, top, ToPixels(area.m_right, to) - left, ToPixels(area.m_bottom, to) - top);
 }
 
 void hostRenderer_SetTiledSize(uint32_t width, uint32_t height) {
@@ -1312,10 +1876,13 @@ void hostRenderer_SetTiledSize(uint32_t width, uint32_t height) {
 
 void hostRenderer_Present(D3DResource* pFrontBuffer) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    const Stopwatch stopwatch;
     if (!UseContext()) {
         return;
     }
     FinishPendingDraw();
+    GetMotionBlurOff() = IsMotionBlurOff();
+    UpdateHdTextures();
     const uint32_t number = ++s_state.m_pictureCount;
     if (std::exchange(s_state.m_hasNewGamma, false)) {
         glTextureSubImage2D(s_state.m_gammaRamp, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_SHORT, s_state.m_gamma);
@@ -1337,9 +1904,22 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
         glBindSampler(0, s_state.m_linearSampler);
         glBindTextureUnit(1, s_state.m_gammaRamp);
         glBindSampler(1, s_state.m_linearSampler);
-        glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);    // the first row of the window is the lower one
-        Cover(s_state.m_show, (width - shownWidth) / 2, (height - shownHeight) / 2, shownWidth, shownHeight);
-        glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
+        // The game moves everything by half a pixel of its own. With smaller ones the first row and column stay empty, so the
+        // second ones are shown there too.
+        const float first = pTexture->m_scale > 1.0f ? 1.5f / pTexture->m_scale : 0.0f;
+        glProgramUniform2f(s_state.m_show, 0, first / static_cast<float>(pictureWidth), first / static_cast<float>(pictureHeight));
+        const GLint left = (width - shownWidth) / 2;
+        const GLint top = (height - shownHeight) / 2;
+        if (s_state.m_isUpscaled) {
+            DrawUpscaled(s_state.m_show, ToPixels(pictureWidth, pTexture->m_scale), ToPixels(pictureHeight, pTexture->m_scale),
+                         {left, top, left + shownWidth, top + shownHeight}, hostSettings_Get(HOST_SETTING_SHARPENING));
+        } else {
+            ForgetUpscaled();
+            glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);    // the first row of the window is the lower one
+            Cover(s_state.m_show, left, top, shownWidth, shownHeight);
+            glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
+        }
+        DrawOverlay(width, height, s_state.m_vertexArray);
         SavePicture(number, width, height);
     }
     if (number <= 3 || number % 600 == 0 || IsInList(std::getenv("TT_PICTURES"), number)) {
@@ -1348,15 +1928,31 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
         const auto time = std::chrono::steady_clock::now();
         const double seconds = std::chrono::duration<double>(time - std::exchange(s_lastTime, time)).count();
         const uint32_t pictures = number - std::exchange(s_lastNumber, number);
-        std::fprintf(stderr, "[opengl] picture %u: %u drawing calls, %u of them left out, %zu KB, %.1f pictures a second\n",
-                     number, s_state.m_drawCount, s_state.m_skippedCount, s_state.m_uploaded / 1024,
+        static int64_t s_lastTicks = ReadTicks();
+        const int64_t ticks = ReadTicks();
+        const double length = seconds * 1000.0 / static_cast<double>(ticks - std::exchange(s_lastTicks, ticks) + 1) / pictures;
+        std::fprintf(stderr, "[opengl] picture %u: %u drawing calls, %u of them left out, %u merged, %zu KB, "
+                             "%.1f pictures a second\n",
+                     number, s_state.m_drawCount, s_state.m_skippedCount, s_state.m_mergedCount, s_state.m_uploaded / 1024,
                      seconds > 0 ? pictures / seconds : 0);
+        const double drawTime = static_cast<double>(std::exchange(s_state.m_drawTicks, 0)) * length;
+        const double showTime = static_cast<double>(std::exchange(s_state.m_showTicks, 0)) * length;
+        if (number > 1) {
+            std::fprintf(stderr, "[opengl] of the %.1f ms for each picture %.1f are the game, %.1f its drawing calls, %.1f the "
+                                 "wait for OpenGL and the screen\n",
+                         seconds * 1000.0 / pictures, seconds * 1000.0 / pictures - drawTime - showTime, drawTime, showTime);
+        }
     }
     s_state.m_drawCount = 0;
     s_state.m_skippedCount = 0;
+    s_state.m_mergedCount = 0;
+    s_state.m_mergesDraws = MergesDraws();
+    s_state.m_clearsFast = IsSwitchedOn(HOST_SETTING_FAST_CLEARS);
+    s_state.m_hasFewConstants = IsSwitchedOn(HOST_SETTING_FEW_CONSTANTS);
     s_state.m_uploaded = 0;
-    SwapWindow();
-    SendBlocks();
+    ShowPicture();
+    CopyHdTextures();
+    ChoosePictureSize();
 }
 
 void hostRenderer_SetGammaRamp(const uint16_t* pRed, const uint16_t* pGreen, const uint16_t* pBlue) {
@@ -1394,8 +1990,20 @@ void hostRenderer_ForgetTexture(const D3DResource* pTexture) {
     ForgetTexture(pTexture);
 }
 
+void hostRenderer_PrepareTexture(D3DResource* pTexture) {
+    PrepareTexture(*pTexture);
+}
+
 uint32_t hostRenderer_GetCurrentFence() {
     return 1;
+}
+
+void hostRenderer_ForgetVertices(uint32_t address) {
+    std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
+    // A drawing call that waits keeps its copy.
+    s_state.m_streams.erase(s_state.m_streams.lower_bound({address, 0}), s_state.m_streams.upper_bound({address, UINT32_MAX}));
+    s_state.m_streamTextures.erase(s_state.m_streamTextures.lower_bound({address, 0}),
+                                   s_state.m_streamTextures.upper_bound({address, UINT32_MAX}));
 }
 
 /** The game waits before it writes to a buffer again. */
