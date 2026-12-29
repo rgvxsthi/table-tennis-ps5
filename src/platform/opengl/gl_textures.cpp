@@ -4,8 +4,8 @@
  *
  * Not part of the original game. A texture of the game is a description with the bit fields of the console and memory that
  * the converter (src/installer) has put in rows and in the byte order of the host. The first use copies it to a texture of
- * OpenGL, which stays until the game writes to the memory or gives it to another resource. For a movie that is every picture,
- * and a new texture is slow on the PS5, so the next one of the same size takes the place of one that is gone.
+ * OpenGL, which stays until the game writes to the memory or gives it to another resource. For a movie that is every picture.
+ * Memory for a new texture takes long on the PS5, so the next one of the same size takes the place of one that is gone.
  */
 #include "platform/platform.h"
 
@@ -185,7 +185,11 @@ bool CreateTexture(D3DResource& resource, bool isTarget, Texture& texture) {
             glTextureStorage3D(texture.m_name, levels, pFormat->m_internalFormat, width, height,
                                static_cast<GLsizei>(size.m_depth));
         } else {
-            CreateStorage(texture.m_name, levels, pFormat->m_internalFormat, width, height);
+            // The pictures of a movie. With one level the library for the PS5 keeps them in squares, and it works out the
+            // place of each pixel while the game waits: 34 ms for 2560 x 1440. With a second one, never used, it keeps rows.
+            const bool hasRows = pFormat->m_internalFormat == GL_R8 && CanBeSpare(texture) && mostLevels > 1;
+            CreateStorage(texture.m_name, hasRows ? 2 : levels, pFormat->m_internalFormat, width, height);
+            glTextureParameteri(texture.m_name, GL_TEXTURE_MAX_LEVEL, levels - 1);
         }
     }
     GLint swizzle[4];
