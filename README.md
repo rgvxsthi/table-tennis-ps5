@@ -6,7 +6,7 @@ This is not an emulator. The project [OZORDI/tt-decomp](https://github.com/OZORD
 
 > **You need your own copy of the Xbox 360 disc.** There is no file of the game here, and no finished app to download.
 
-[What works](#what-works) · [What you need](#what-you-need) · [Install](#install) · [Controls](#controls) · [Problems](#problems-and-questions) · [For developers](#for-developers) · [Legal](#legal)
+[What works](#what-works) · [What you need](#what-you-need) · [Install](#install) · [Controls](#controls) · [Settings](#settings) · [Problems](#problems-and-questions) · [For developers](#for-developers) · [Legal](#legal)
 
 ## What works
 
@@ -17,25 +17,16 @@ This is not an emulator. The project [OZORDI/tt-decomp](https://github.com/OZORD
 |Saved games and settings|✅ works|
 |DualSense with vibration|✅ works, up to four controllers|
 |Files on the internal storage or a USB drive|✅ works|
-|Speed|🟡 33 to 44 pictures per second in matches|
-|Picture|🟡 1280x720, made larger for the television|
+|Speed|✅ mostly 57 to 60 pictures per second in matches, at 4K|
+|Picture|✅ 720p, 1080p, 1440p or 4K, with smooth edges and FSR 1|
+|Settings menu over the game|✅ works, see [below](#settings)|
+|DualSense extras|✅ fine vibration, light bar, sounds in the controller|
+|HD textures|✅ work; you [make them yourself](docs/HD.md)|
+|Menus with videos|🟡 slower than 60, and very slow with HD videos; a fix is in, but not tried on the console yet|
 |Hands of the players|🟡 slight glitches during fast shots|
-|Online play|❌ not tried|
+|Installer in the app, online play, two players on one console|🧪 work on Linux, not tried on a PS5|
 
 Played on a **PS5 Slim with firmware 14.23**. Other models and firmwares may work, but nobody has tried them yet.
-
-### Coming next
-
-These run on the test console already and will be added here when they are ready:
-
-- **Up to 4K**, with rallies at about 58 pictures per second. Slow-motion shots are still slower.
-- **A settings menu** over the game: resolution, edge smoothing, sharpness, upscaling with FSR 1, larger textures
-- **More DualSense:** vibration by the strength of your hit, a light bar in the colour of your shirt, the paddle in the speaker
-
-These work on Linux and still have to be tried on a PS5:
-
-- **An installer in the app**, so that no computer is needed to convert the files
-- **Online play** and **two players** with their own controller effects
 
 ## What you need
 
@@ -97,6 +88,25 @@ sh tools/ps5/build.sh
 
 In the menus, Cross accepts and Circle goes back.
 
+## Settings
+
+Hold **R3** and press **left** on the directional pad, at any time after the logos. Changes work at once and are kept.
+
+|Setting|Choices|At first|
+|-|-|-|
+|**Resolution**|720p, 1080p, 1440p, 4K|720p|
+|**Edge smoothing**|Off, Fast, Fine|Off|
+|**Sharpness**|Off, Low, High|Off|
+|**Upscaling**|Smooth, Sharp (FSR)|Smooth|
+|**HD textures**, **HD videos**|Off, On|Off; only there if you have [made the files](docs/HD.md)|
+|**Motion blur**|Off, On|Off|
+|**Vibration**|Off, Original, Fine|Fine|
+|**Light bar**|Off, On|On|
+|**Controller speaker**|Off, Low, Medium, High, Max|Medium|
+|**Show FPS**|Off, On|Off|
+
+**A good start:** 4K, edge smoothing Fast, sharpness High, motion blur Off. The speeds above were measured with these and HD textures.
+
 ## Problems and questions
 
 <details>
@@ -115,6 +125,12 @@ The app writes `/data/tabletennis/log.txt` at each start, also when it crashes. 
 <summary><b>The first match stutters</b></summary>
 
 At the first start the console prepares the shaders and keeps them in `/data/tabletennis/cache/`. Later matches are smoother.
+</details>
+
+<details>
+<summary><b>The game is slower than here</b></summary>
+
+Switch on "Show FPS", and "Motion blur" off. The ready-made OpenGL library costs a little speed; [docs/PS5.md](docs/PS5.md#a-faster-opengl-library) says how to build it without that.
 </details>
 
 <details>
@@ -140,6 +156,7 @@ Both are possible, without a console: see [the page of the original project](doc
 |Page|About|
 |-|-|
 |[docs/PS5.md](docs/PS5.md)|folders, build, and how the app differs from the version for computers|
+|[docs/HD.md](docs/HD.md)|how to make the HD textures and HD videos from your own disc|
 |[docs/PLATFORMS.md](docs/PLATFORMS.md)|how the platforms are kept apart|
 |[docs/DECOMPILATION.md](docs/DECOMPILATION.md)|the original project: state of the decompilation, macOS, Linux|
 |[CODING_STYLE.md](CODING_STYLE.md)|the rules for code|

@@ -8,13 +8,13 @@ Nothing of the game is in the app. You need your own copy of the Xbox 360 disc.
 
 |Works|Not finished|
 |-|-|
-|Menus, movies, music and sound, whole matches|Matches run at 33 to 44 pictures per second, not at 60|
-|Saved games and settings, a screen with 3840x2160|More than 1280x720 for the picture itself, and smooth edges: built, but not tried on the console|
-|DualSense with vibration, up to four controllers; its speaker plays the player's own hits, the net, the focus meter, the umpire, the serve stance, and a heartbeat at match point|Slight glitches on the hands during fast shots|
-|The game in the internal storage or on a USB drive|The controller's fine vibration and light: not tested on the console|
-||The installer was tried on Linux only, not on the console|
+|Menus, movies, music and sound, whole matches|The picture falls below 60 per second in some slow-motion shots and replays|
+|Mostly 57 to 60 pictures per second in matches, at 3840x2160 with smooth edges and HD textures|Menus with videos are slower, and with HD videos much slower (9 were measured). A change for that is in, but not tried on the console|
+|Saved games, settings and the menu for them|Slight glitches on the hands during fast shots|
+|DualSense with vibration, light and up to four controllers; its speaker plays the player's own hits, the net, the focus meter, the umpire, the serve stance, and a heartbeat at match point|Two players on one console, and playing online: tried on Linux only|
+|The game in the internal storage or on a USB drive|The installer: tried on Linux only|
 
-The motion blur of the players is left out, because with fewer than 60 pictures per second it leaves long trails.
+The motion blur of the players is off at first. It can be switched on, but with fewer than 60 pictures per second it leaves long trails.
 
 ## Playing online
 
@@ -149,6 +149,20 @@ sh tools/ps5/build.sh                    # the app: build_ps5/PPSA99706
 ```
 
 The app has the icon of the template. For another one, put your own `icon0.png` into `sce_sys`. Pictures and music from the game do not belong into this repository or into an app that you give away.
+
+### A faster OpenGL library
+
+The library of the release measures each drawing call, which costs time (about 0.6 ms for each picture, by calculation). The speeds above were measured with a library that was built from the same source without it. Its script `toolchain/install-ps5-opengl-gl46.sh` makes the SDK, with these variables:
+
+```bash
+export PS5_SCANOUT_HEIGHT=2160 PS5_SCANOUT_FPS=120 PS5_DYNAMIC_SCANOUT=1
+export PS5_GPU_PRESENT_BATCH=1 PS5_MULTIDRAW_BATCH=1 PS5_DEFERRED_DRAW_BATCH=1
+export PS5_ASYNC_NATIVE_PREP=0 PS5_NATIVE_PREP_WORKERS=2 PS5_DRAW_GPU_TIMESTAMPS=0
+export PS5_DRAW_PROFILE=0                # the only difference from the release
+bash toolchain/install-ps5-opengl-gl46.sh build/sdk/no-profile
+```
+
+`PS5_OPENGL` is then a folder with two others in it: the result, named `sdk`, and `native-app` from the release. The game runs with the library of the release too.
 
 **License.** The code here is under the terms in the [README](DECOMPILATION.md#legal), but the three tools above are under the GPL version 3 and parts of them get into the app. Give a built app away only under the terms of the GPL, with its source.
 
