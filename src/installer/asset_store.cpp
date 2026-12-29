@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -29,7 +30,7 @@ constexpr uint64_t kZeros = ~uint64_t{0};
 constexpr size_t kMapHeader = 0x20;
 
 [[noreturn]] void FailWrite(const std::string& path) {
-    throw Error(path + " cannot be written: " + std::strerror(errno));
+    throw WriteError(path, errno);
 }
 
 void WriteAll(int file, uint64_t offset, const void* pData, size_t size, const std::string& path) {
@@ -146,14 +147,27 @@ AssetStore::AssetStore(std::string folder, const StoreContent* pBase) : m_folder
     if (m_file < 0) {
         FailWrite(path);
     }
-    OpenLog();
-    m_savedEnd = m_end;
-    if (ftruncate(m_file, static_cast<off_t>(m_end)) != 0) {
-        FailWrite(path);
+    try {
+        // Two programs would write into each other's pieces. Where the system has no locks it goes on without.
+        if (flock(m_file, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK) {
+            throw Error("the game is being installed there already, by another program: " + m_folder);
+        }
+        OpenLog();
+        m_savedEnd = m_end;
+        if (ftruncate(m_file, static_cast<off_t>(m_end)) != 0) {
+            FailWrite(path);
+        }
+    } catch (...) {
+        Close();
+        throw;
     }
 }
 
 AssetStore::~AssetStore() {
+    Close();
+}
+
+void AssetStore::Close() {
     if (m_pLog != nullptr) {
         std::fclose(m_pLog);
     }
@@ -243,11 +257,10 @@ void AssetStore::OpenLog() {
     m_end = m_content.m_end;
     if (m_content.m_validBytes == 0) {
         ReplaceFile(path, GetFirstLine() + "\n");
-    } else if (truncate(path.c_str(), static_cast<off_t>(m_content.m_validBytes)) != 0) {
-        FailWrite(path);
     }
     m_pLog = std::fopen(path.c_str(), "ab");
-    if (m_pLog == nullptr) {
+    if (m_pLog == nullptr
+        || (m_content.m_validBytes != 0 && ftruncate(fileno(m_pLog), static_cast<off_t>(m_content.m_validBytes)) != 0)) {
         FailWrite(path);
     }
 }
@@ -389,9 +402,15 @@ MappedArchive OpenMappedArchive(const std::string& folder, const std::string& ma
     return archive;
 }
 
-bool IsMapCurrent(const std::string& mapPath) {
+bool IsMapCurrent(const std::string& mapPath, uint64_t* pEnd) {
     try {
-        for (const auto& [name, digest] : OpenMappedArchive("", mapPath).m_classes) {
+        const MappedArchive archive = OpenMappedArchive("", mapPath);
+        for (const StoredPiece& piece : archive.m_pieces) {
+            if (pEnd != nullptr) {
+                *pEnd = std::max(*pEnd, piece.m_place + piece.m_size);
+            }
+        }
+        for (const auto& [name, digest] : archive.m_classes) {
             const int number = FindClass(name.c_str());
             if (number >= 0 && kClasses[number].m_hostDigest != digest) {       // others have a new name, see host_assets.cpp
                 return false;

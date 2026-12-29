@@ -18,19 +18,26 @@ namespace {
 constexpr uint32_t kFolderMark = 0x80;
 constexpr size_t kEntrySize = 16;
 constexpr int kDeepest = 32;
+constexpr size_t kLargestIndex = 1 << 20;   // the game's own are far smaller; more would be damage, and a lot of memory
+constexpr size_t kLongestName = 255;
 
-/** Each folder must be behind the one that it is in, so that there are no circles. */
-void CheckFolders(const std::vector<RpfArchive::Entry>& entries, uint32_t index, int depth, const std::string& name) {
-    const RpfArchive::Entry& folder = entries[index];
-    if (depth > kDeepest || folder.m_offset <= index || uint64_t{folder.m_offset} + folder.m_storedSize > entries.size()) {
-        if (folder.m_storedSize != 0) {
+/** Each entry must be in one folder only, and behind it. So there are no circles, and nothing is found twice. */
+void CheckFolders(const std::vector<RpfArchive::Entry>& entries, const std::string& name) {
+    std::vector<int> depths(entries.size());        // 0: no folder has it
+    depths[0] = 1;
+    for (uint32_t i = 0; i < entries.size(); ++i) {
+        const RpfArchive::Entry& folder = entries[i];
+        if (!folder.m_isFolder || depths[i] == 0 || folder.m_storedSize == 0) {
+            continue;
+        }
+        if (depths[i] > kDeepest || folder.m_offset <= i || uint64_t{folder.m_offset} + folder.m_storedSize > entries.size()) {
             throw Error(name + ": a folder in the archive is damaged");
         }
-        return;
-    }
-    for (uint32_t i = folder.m_offset; i < folder.m_offset + folder.m_storedSize; ++i) {
-        if (entries[i].m_isFolder) {
-            CheckFolders(entries, i, depth + 1, name);
+        for (uint32_t inner = folder.m_offset; inner < folder.m_offset + folder.m_storedSize; ++inner) {
+            if (depths[inner] != 0) {
+                throw Error(name + ": a folder in the archive is damaged");
+            }
+            depths[inner] = depths[i] + 1;
         }
     }
 }
@@ -45,7 +52,8 @@ RpfArchive::RpfArchive(SourcePtr source, std::string name) : m_source(std::move(
     m_source->Read(0, head, sizeof(head));
     const uint32_t indexSize = ReadLittle32(head + 4);
     const uint32_t count = ReadLittle32(head + 8);
-    if (std::memcmp(head, "RPF0", 4) != 0 || indexSize / kEntrySize < count || uint64_t{kHeaderSize} + indexSize > m_source->Size()) {
+    if (std::memcmp(head, "RPF0", 4) != 0 || indexSize / kEntrySize < count || indexSize > kLargestIndex
+        || uint64_t{kHeaderSize} + indexSize > m_source->Size()) {
         throw Error(m_name + " is not an archive of the game");
     }
     const Buffer index = m_source->ReadPart(kHeaderSize, indexSize);
@@ -60,6 +68,9 @@ RpfArchive::RpfArchive(SourcePtr source, std::string name) : m_source(std::move(
         if (start > m_names.size() || end == std::string::npos) {
             throw Error(m_name + ": a name in the archive does not end");
         }
+        if (end - start > kLongestName) {
+            throw Error(m_name + ": a name in the archive is too long");
+        }
         entry.m_name = m_names.substr(start, end - start);
         std::replace(entry.m_name.begin(), entry.m_name.end(), '\\', '/');
         if (!entry.m_isFolder && uint64_t{entry.m_offset} + entry.m_storedSize > m_source->Size()) {
@@ -68,7 +79,7 @@ RpfArchive::RpfArchive(SourcePtr source, std::string name) : m_source(std::move(
         m_entries.push_back(std::move(entry));
     }
     if (count != 0) {
-        CheckFolders(m_entries, 0, 0, m_name);
+        CheckFolders(m_entries, m_name);
     }
 }
 
