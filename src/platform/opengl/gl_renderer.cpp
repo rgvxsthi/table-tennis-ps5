@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "platform/host_address.h"
+#include "platform/host_frame_time.hpp"
 #include "platform/host_scene.hpp"
 #include "platform/host_settings.h"
 #include "platform/opengl/gl_overlay.hpp"
@@ -166,6 +167,20 @@ struct PendingDraw {
     std::vector<uint32_t> m_triangles;                  // indices of the calls before it
 };
 
+/** How long each of several pictures took, for the log. */
+class PictureTimes {
+public:
+    void Add(uint32_t number, int64_t ticks, uint32_t callCount);
+    /** Then it is empty again. `length`: of a tick, in milliseconds. */
+    void Print(const char* pWhich, double length);
+
+private:
+    std::vector<int64_t> m_ticks;
+    uint64_t             m_callCount;       // that OpenGL got
+    int64_t              m_longest;
+    uint32_t             m_longestNumber, m_longestCallCount;
+};
+
 struct State {
     std::recursive_mutex                               m_mutex;
     std::thread::id                                    m_owner;          // the thread with the context
@@ -214,6 +229,8 @@ struct State {
     std::atomic<uint32_t>                              m_pictureCount;
     uint32_t                                           m_drawCount, m_skippedCount, m_mergedCount;
     int64_t                                            m_drawTicks, m_showTicks;    // since the last line in the log
+    PictureTimes                                       m_times, m_slowTimes;        // since then, and of hostFrameTime_GetSlowPart
+    const char*                                        m_pSlowPart;
 };
 
 // Never destroyed: at the end of the program other threads can still draw while the static objects go away.
@@ -225,6 +242,33 @@ int64_t ReadTicks() {
 #else
     return std::chrono::steady_clock::now().time_since_epoch().count();
 #endif
+}
+
+void PictureTimes::Add(uint32_t number, int64_t ticks, uint32_t callCount) {
+    if (m_ticks.empty() || ticks > m_longest) {
+        m_longest = ticks;
+        m_longestNumber = number;
+        m_longestCallCount = callCount;
+    }
+    m_callCount += callCount;
+    m_ticks.push_back(ticks);
+}
+
+void PictureTimes::Print(const char* pWhich, double length) {
+    if (m_ticks.empty()) {
+        return;
+    }
+    const auto countLonger = [&](double time) {
+        return std::count_if(m_ticks.begin(), m_ticks.end(),
+                             [&](int64_t ticks) { return static_cast<double>(ticks) * length > time; });
+    };
+    std::fprintf(stderr, "[opengl] of %zu pictures %s %td took longer than 17.5 ms, %td longer than 25 ms, picture %u the "
+                         "longest: %.1f ms, OpenGL got %u calls; on average %.0f\n",
+                 m_ticks.size(), pWhich, countLonger(17.5), countLonger(25.0), m_longestNumber,
+                 static_cast<double>(m_longest) * length, m_longestCallCount,
+                 static_cast<double>(m_callCount) / static_cast<double>(m_ticks.size()));
+    m_ticks.clear();
+    m_callCount = 0;
 }
 
 /** Counts the time that the game's thread spends in the renderer. */
@@ -1936,6 +1980,31 @@ void hostRenderer_SetTiledSize(uint32_t width, uint32_t height) {
     s_state.m_tiledHeight = height;
 }
 
+/** After each picture. One line in the log where slow motion or a replay begins, and two where it ends. */
+static void KeepTime(uint32_t number, uint32_t callCount) {
+    static const auto s_firstTime = std::chrono::steady_clock::now();
+    static const int64_t s_firstTicks = ReadTicks();
+    static int64_t s_lastTicks = s_firstTicks;
+    const int64_t ticks = ReadTicks();
+    const int64_t pictureTicks = ticks - std::exchange(s_lastTicks, ticks);
+    s_state.m_times.Add(number, pictureTicks, callCount);
+    const char* const pSlowPart = hostFrameTime_GetSlowPart();
+    if (pSlowPart != s_state.m_pSlowPart) {
+        if (s_state.m_pSlowPart != nullptr) {
+            const double time = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s_firstTime).count();
+            std::fprintf(stderr, "[opengl] picture %u: %s ends\n", number, s_state.m_pSlowPart);
+            s_state.m_slowTimes.Print("in it", time / static_cast<double>(ticks - s_firstTicks + 1));
+        }
+        if (pSlowPart != nullptr) {
+            std::fprintf(stderr, "[opengl] picture %u: %s begins\n", number, pSlowPart);
+        }
+        s_state.m_pSlowPart = pSlowPart;
+    }
+    if (pSlowPart != nullptr) {
+        s_state.m_slowTimes.Add(number, pictureTicks, callCount);
+    }
+}
+
 void hostRenderer_Present(D3DResource* pFrontBuffer) {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
     const Stopwatch stopwatch;
@@ -2003,8 +2072,10 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
             std::fprintf(stderr, "[opengl] of the %.1f ms for each picture %.1f are the game, %.1f its drawing calls, %.1f the "
                                  "wait for OpenGL and the screen\n",
                          seconds * 1000.0 / pictures, seconds * 1000.0 / pictures - drawTime - showTime, drawTime, showTime);
+            s_state.m_times.Print("since the last line", length * pictures);
         }
     }
+    const uint32_t callCount = s_state.m_drawCount - s_state.m_skippedCount - s_state.m_mergedCount;
     s_state.m_drawCount = 0;
     s_state.m_skippedCount = 0;
     s_state.m_mergedCount = 0;
@@ -2013,6 +2084,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
     s_state.m_hasFewConstants = IsSwitchedOn(HOST_SETTING_FEW_CONSTANTS);
     s_state.m_uploaded = 0;
     ShowPicture();
+    KeepTime(number, callCount);
     CopyHdTextures();
     ChoosePictureSize();
 }

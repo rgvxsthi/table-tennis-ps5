@@ -44,6 +44,8 @@ TT_VANISHES bool     hostFrameTime_NeedsUpdate() { return false; }
 bool     hostFrameTime_IsConsoleStep();
 /** The pictures per second of TT_FIXED_STEP; 0 = real time. */
 double   hostFrameTime_GetFixedRate();
+/** "slow motion" or "replay" while the game shows one, else nullptr. For the log. */
+const char* hostFrameTime_GetSlowPart();
 /** Once per update, before the clock of the game goes on. Also during a pause. */
 void     hostFrameTime_BeginUpdate();
 /** Something that is added once per picture. */

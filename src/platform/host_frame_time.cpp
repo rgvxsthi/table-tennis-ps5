@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "game/camera/replay_data.hpp"
 #include "game/creature/fx_cloth.hpp"
 #include "game/creature/pong_creature.hpp"
 #include "game/data/gd_game_data.hpp"
@@ -159,6 +160,13 @@ double hostFrameTime_GetFixedRate() {
         return 0.0;
     }();
     return s_rate;
+}
+
+const char* hostFrameTime_GetSlowPart() {
+    if (g_pReplayMgr != nullptr && g_pReplayMgr->m_state == gdReplayMgr::kPlaying) {
+        return "replay";
+    }
+    return g_timeManager.m_timeScale != 1.0f ? "slow motion" : nullptr;
 }
 
 bool hostFrameTime_IsConsoleStep() {
