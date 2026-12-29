@@ -7,7 +7,7 @@ Two extras for the versions with OpenGL (PlayStation 5 and Linux). Both are opti
 |**What gets better**|skin, clothes, floors, tables, boards and lettering in matches and menus|the main menu, the clips of the venues, the intro and the logos|
 |**How much one sees**|clear in close-ups and at 1440p or 4K|little: cleaner edges and lettering|
 |**Result**|1995 textures, 2 or 4 times larger|23 movies with 2560x1440 instead of 1280x720|
-|**Space on the console**|2.7 GB|see step 3|
+|**Space on the console**|2.7 GB|0.4 GB|
 |**Time to make them**, Mac with M5|about 45 minutes|about 65 minutes|
 
 > **Keep the result for yourself.** It is made of the pictures of the game, which belong to their owner. The tools may be shared, the finished files may not. So nobody can offer them here for download.
@@ -17,7 +17,7 @@ Two extras for the versions with OpenGL (PlayStation 5 and Linux). Both are opti
 - **The files of your disc** in `gamefiles/`, as for the [conversion of the game](../README.md#linux): `gamefiles/assets/assets.rpf` and `gamefiles/movies/`
 - **A computer with a fast graphics chip.** Tried on a Mac with an M5 and 24 GB of memory. The tools can also use a chip of NVIDIA (`cuda`), or only the processor, which takes many times longer; neither has been tried for everything.
 - **Python 3.11 or later**
-- **[FFmpeg](https://ffmpeg.org)**, only for the videos: `brew install ffmpeg` on a Mac, `sudo apt install ffmpeg` on Ubuntu
+- **[FFmpeg](https://ffmpeg.org) 5.1 or later**, only for the videos: `brew install ffmpeg` on a Mac, `sudo apt install ffmpeg` on Ubuntu
 - **Free space:** about 1 GB for the Python packages, and 6 GB for the textures while they are made
 
 The tools get their models, 30 MB and 2.5 MB, from the pages of the authors the first time and check them. Nothing of yours is sent anywhere.

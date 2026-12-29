@@ -217,6 +217,7 @@ public:
         }
         int placeInput = -1;
         if (m_readsPlace) {
+            UseConstants(kPlaceRegister + 4);       // the renderer takes all four
             placeInput = static_cast<int>(m_inputs.size());
             for (int i = 0; i < 4; ++i) {
                 m_declarations += "layout(location = " + std::to_string(placeInput + i) + ") in vec4 iPlace" + std::to_string(i) + ";\n";
