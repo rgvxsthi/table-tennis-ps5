@@ -63,6 +63,24 @@ What is done with which texture is in the function `recipe`. After a change ther
 | [spandrel](https://github.com/chaiNNer-org/spandrel), loads the model | MIT | - |
 | [PyTorch](https://pytorch.org) | BSD, 3 clauses | - |
 
+## Larger movies (HD videos)
+
+**[docs/HD.md](../../docs/HD.md) is the guide for players.** `hd_movies.py` makes the files for the setting "HD videos" of the hosts with OpenGL: `python3 -m tools.assets.hd_movies` writes `converted/assets/hd/movies/NAME.mp4` for each `gamefiles/movies/NAME.bik` that is for wide screens (`_w`), 23 in all, about 400 MB. It enlarges the pictures from 1280 x 720 to 2560 x 1440 with a small neural network on your own computer, after the noise of the compression is taken out with the help of the pictures before and after; the head of the file says more. The logos are only resampled. It needs what `hd_textures.py` needs, and `ffmpeg` and `ffprobe` 5.1 or later. `--check` compares light and colours with the original, `--lossless` writes `.mkv` files for further work instead. **The files are made of the movies of the game, which belong to their owner, so they must not be shared.**
+
+Files that were enlarged in another way also work if they are like this:
+
+- MPEG-4 part 2, 4:2:0 with 8 bits, no B pictures over a key picture. The app for the console has the decoder of this format and of no other. The best way: `ffmpeg -i LARGER.mkv -an -pix_fmt yuv420p -color_range tv -c:v mpeg4 -q:v 2 -mbd rd -trellis 2 -bf 2 -g 30 -flags +cgop -sc_threshold 1000000000 NAME.mp4`
+- At most 3840 x 2160, with the same number of pictures as the original and the same rate: 30 a second, 60 for `attract_movie_w` and `logos_movie_w`
+- Without sound: that still comes from the movie of the disc, which has to stay where it is
+
+If a file is missing or damaged or does not fit, the original is played and the log says why. The setting counts from the next start of a movie on. With 720 lines (setting "Resolution") there is no more detail to see.
+
+| Used | License of the program | License of the weights |
+|-|-|-|
+| [realesr-animevideov3](https://github.com/xinntao/Real-ESRGAN) of Real-ESRGAN | BSD, 3 clauses | the same |
+| [spandrel](https://github.com/chaiNNer-org/spandrel), loads the model | MIT | - |
+| [PyTorch](https://pytorch.org) | BSD, 3 clauses | - |
+
 ## The files here
 
 | File | What it does |
@@ -79,6 +97,7 @@ What is done with which texture is in the function `recipe`. After a change ther
 | `shader_library.py`, `shaders/` | the shaders |
 | `movies.py` | the movies |
 | `hd_textures.py` | larger textures, see above; read by `src/platform/opengl/gl_hd_textures.cpp` |
+| `hd_movies.py` | larger movies, see above; read by `src/platform/desktop/host_movies.cpp` |
 | `export_tables.py` | writes the rules and the layouts as C++ tables for the installer in the program |
 | `install_game.mm` | the installer without its window, to check it |
 | `ffmpeg/build.sh` | builds the small FFmpeg with the decoders for the movies and sounds |
