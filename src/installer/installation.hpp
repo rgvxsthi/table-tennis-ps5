@@ -10,15 +10,17 @@
  *   converted/shaders   the shaders, compiled for this device
  *   converted/mods      what the files in the folder "Mods" change
  *   game                the sound banks
- *   installed.json      what was installed; installing.txt is there while it is not finished
+ *   installed.json      what was installed, and the movies in "game"; installing.txt is there while it is not finished
  */
 #pragma once
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "installer/asset_converter.hpp"
 #include "installer/game_source.hpp"
 
 namespace installer {
@@ -28,8 +30,8 @@ struct InstallPlace {
     std::string m_root;             // has installed.json
     std::string m_game;
     std::string m_archives;         // converted/assets
-    std::string m_movies;           // converted/movies/vN
-    std::string m_shaders;          // of this device
+    std::string m_movies;           // converted/movies/vN; "": they stay as they are, in m_game
+    std::string m_shaders;          // of this device; "": the program translates them while it runs
     std::string m_mods;             // where the player puts files; may be missing
 
     std::string ModsStore() const { return m_archives + "/../mods"; }
@@ -54,7 +56,7 @@ enum class InstallState {
     kReady,
 };
 /** Fast: looks at the maps, not at every file. `hasShaders`: the shaders are there in another way. */
-InstallState GetInstallState(const InstallPlace& place, bool hasShaders);
+InstallState GetInstallState(const InstallPlace& place, bool hasShaders, const char** pReason = nullptr);
 
 enum class InstallStep { kArchives, kSounds, kMovies, kShaders, kFinish, kMods };
 struct InstallProgress {
@@ -69,8 +71,18 @@ struct InstallOptions {
 
 /** What an installation takes at the end, and at most while it is made. */
 constexpr uint64_t kInstalledSize = 4'150'000'000;
+/** The same for the archives alone. */
+constexpr uint64_t kArchivesSize = 2'720'000'000;
 /** What is there already, of an installation that is not finished. */
 uint64_t GetInstalledSize(const InstallPlace& place);
+
+/** What has to be written yet, where the movies stay as they are and there are no shaders. */
+uint64_t GetMissingSize(const GameSource& source, const InstallPlace& place);
+
+/** Converts the archives into a folder, or goes on. `begin` gets how many files there are and their size on the disc. No other
+ *  program can install there while the caller keeps the store. */
+std::unique_ptr<AssetStore> ConvertArchives(const GameSource& source, const std::string& folder, const ConvertOptions& options,
+                     const std::function<void(size_t files, uint64_t bytes)>& begin);
 
 /** Installs, or goes on. Throws Error with the reason; what is finished stays for the next time. */
 void Install(const GameSource& source, const InstallPlace& place, const InstallTools& tools, const InstallOptions& options);

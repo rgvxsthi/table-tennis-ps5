@@ -2306,10 +2306,15 @@ void hostRenderer_ForgetTexture(const D3DResource* pTexture) {
     ForgetTexture(pTexture);
 }
 
+void hostRenderer_PrepareTexture(D3DResource* /*pTexture*/) {}
+
 uint32_t hostRenderer_GetCurrentFence() {
     std::lock_guard<std::recursive_mutex> lock(s_state.m_mutex);
     return s_state.m_fence;
 }
+
+/** The graphics chip reads the memory of the game itself. */
+void hostRenderer_ForgetVertices(uint32_t /*address*/) {}
 
 void hostRenderer_WaitForFence(uint32_t fence) {
     uint32_t last;

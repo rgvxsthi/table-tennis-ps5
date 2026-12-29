@@ -39,7 +39,10 @@ static bool Exists(const char* name)
 
 bool hostFiles_HasArchives(void)
 {
-    return Exists("assets/assets.rpf");
+    char map[1024];
+    const char* const converted = GetVariable("TT_CONVERTED_PATH");     /* the installer does not keep the archive itself */
+    snprintf(map, sizeof(map), "%s/assets/assets.rpf.map", converted != NULL ? converted : "");
+    return Exists("assets/assets.rpf") || (converted != NULL && access(map, F_OK) == 0);
 }
 
 const char* hostFiles_GetProgramName(const char* name)

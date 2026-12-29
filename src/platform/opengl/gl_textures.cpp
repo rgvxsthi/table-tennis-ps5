@@ -97,6 +97,13 @@ GLint GetChannel(const Format& format, uint32_t component) {
     return GL_RED + format.m_channels[component];
 }
 
+/** For GL_TEXTURE_SWIZZLE_RGBA. */
+void GetChannels(D3DResource& resource, const Format& format, GLint (&channels)[4]) {
+    for (int part = 0; part < 4; ++part) {
+        channels[part] = GetChannel(format, GetSwizzle(resource, part));
+    }
+}
+
 void CopyWords(D3DResource& resource, uint32_t (&words)[6]) {
     const host::TextureWords source(resource);
     const uint32_t values[6] = {source.m_word0, source.m_word1, source.m_word2, source.m_word3, source.m_word4,
@@ -128,20 +135,23 @@ bool CreateTexture(D3DResource& resource, bool isTarget, Texture& texture) {
     }
     texture.m_levelCount = std::min(host::Field(words.m_word4, 6, 4) + 1, mostLevels);
     texture.m_isTarget = isTarget;
+    texture.m_wasAsked = isTarget || texture.m_kind != SamplerKind::k2D;
+    texture.m_format = pFormat->m_internalFormat;
+    texture.m_scale = isTarget && texture.m_kind == SamplerKind::k2D ? GetScale(size.m_width, size.m_height) : 1.0f;
     const GLsizei levels = static_cast<GLsizei>(texture.m_levelCount);
-    const GLsizei width = static_cast<GLsizei>(size.m_width);
-    const GLsizei height = static_cast<GLsizei>(size.m_height);
+    const GLsizei width = ToPixels(static_cast<int32_t>(size.m_width), texture.m_scale);
+    const GLsizei height = ToPixels(static_cast<int32_t>(size.m_height), texture.m_scale);
     glCreateTextures(GetTarget(texture.m_kind), 1, &texture.m_name);
     if (texture.m_kind == SamplerKind::k3D) {
         glTextureStorage3D(texture.m_name, levels, pFormat->m_internalFormat, width, height, static_cast<GLsizei>(size.m_depth));
     } else {
-        glTextureStorage2D(texture.m_name, levels, pFormat->m_internalFormat, width, height);
+        CreateStorage(texture.m_name, levels, pFormat->m_internalFormat, width, height);
     }
     GLint swizzle[4];
+    GetChannels(resource, *pFormat, swizzle);
     std::fill_n(texture.m_targetChannels, 4, -1);
     for (int part = 3; part >= 0; --part) {
         const uint32_t component = GetSwizzle(resource, part);
-        swizzle[part] = GetChannel(*pFormat, component);
         if (component < 4) {
             texture.m_targetChannels[pFormat->m_channels[component]] = part;
         }
@@ -151,8 +161,16 @@ bool CreateTexture(D3DResource& resource, bool isTarget, Texture& texture) {
     return true;
 }
 
+/** One after the other, without what is between them in the memory of the game. */
+void CopyRows(const uint8_t* pFrom, uint32_t rowPitch, size_t rowSize, uint32_t rowCount, std::vector<uint8_t>& rows) {
+    rows.resize(rowSize * rowCount);
+    for (uint32_t row = 0; row < rowCount; ++row) {
+        std::memcpy(rows.data() + row * rowSize, pFrom + static_cast<size_t>(row) * rowPitch, rowSize);
+    }
+}
+
 /** From the memory of the game. */
-void Fill(const Texture& texture, D3DResource& resource) {
+void Fill(Texture& texture, D3DResource& resource) {
     const Format& format = *FindFormat(host::Field(host::TextureWords(resource).m_word1, 0, 6));
     const bool isCompressed = format.m_format == 0;
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -168,12 +186,15 @@ void Fill(const Texture& texture, D3DResource& resource) {
         const size_t rowSize = static_cast<size_t>((size.m_width + edge - 1) / edge) * layout.m_blockBytes;
         const uint32_t rowCount = (size.m_height + edge - 1) / edge;
         const uint32_t sliceCount = texture.m_kind == SamplerKind::kCube ? 6 : size.m_depth;
-        s_state.m_rows.resize(rowSize * rowCount);
         for (uint32_t slice = 0; slice < sliceCount; ++slice) {
-            for (uint32_t row = 0; row < rowCount; ++row) {
-                std::memcpy(s_state.m_rows.data() + row * rowSize,
-                            pLevel + static_cast<size_t>(slice) * layout.m_slicePitch + static_cast<size_t>(row) * layout.m_rowPitch,
-                            rowSize);
+            CopyRows(pLevel + static_cast<size_t>(slice) * layout.m_slicePitch, layout.m_rowPitch, rowSize, rowCount,
+                     s_state.m_rows);
+            if (level == 0 && !texture.m_wasAsked && WantsHdTextures()) {
+                GLint swizzle[4];
+                GetChannels(resource, format, swizzle);
+                texture.m_ownName = texture.m_name;
+                texture.m_wasAsked = true;
+                texture.m_pLarger = UseHdTexture(texture.m_width, texture.m_height, format.m_dataFormat, swizzle, s_state.m_rows);
             }
             const GLint glLevel = static_cast<GLint>(level);
             const GLint glSlice = static_cast<GLint>(slice);
@@ -199,15 +220,51 @@ void Fill(const Texture& texture, D3DResource& resource) {
     }
 }
 
+/** Of a texture without depth. False if there is nothing. */
+bool CopyFirstLevel(D3DResource& resource, HdQuestion& question) {
+    const Format* const pFormat = FindFormat(host::Field(host::TextureWords(resource).m_word1, 0, 6));
+    if (pFormat == nullptr || resource.GetAddress() == 0) {
+        return false;
+    }
+    const host::LevelLayout layout = host::GetLevelLayout(resource, 0);
+    const uint32_t edge = pFormat->m_format == 0 ? 4 : 1;
+    CopyRows(HostPointerTo<const uint8_t>(resource.GetAddress()) + layout.m_offset, layout.m_rowPitch,
+             static_cast<size_t>((layout.m_size.m_width + edge - 1) / edge) * layout.m_blockBytes,
+             (layout.m_size.m_height + edge - 1) / edge, question.m_rows);
+    question.m_width = layout.m_size.m_width;
+    question.m_height = layout.m_size.m_height;
+    question.m_dataFormat = pFormat->m_dataFormat;
+    GetChannels(resource, *pFormat, question.m_swizzle);
+    return true;
+}
+
+/** For what the game has loaded with the setting off. While it is drawn, its contents are there. */
+void AskForLarger(Texture& texture, D3DResource& resource) {
+    if (!texture.m_wasAsked && WantsHdTextures() && CanAskForHdTexture()) {
+        texture.m_wasAsked = true;
+        auto pQuestion = std::make_shared<HdQuestion>();
+        if (CopyFirstLevel(resource, *pQuestion)) {
+            texture.m_pQuestion = pQuestion;
+            AskForHdTexture(std::move(pQuestion));
+        }
+    } else if (texture.m_pQuestion != nullptr && texture.m_pQuestion->m_isAnswered) {
+        texture.m_ownName = texture.m_name;
+        texture.m_pLarger = texture.m_pQuestion->m_pLarger;
+        texture.m_pQuestion = nullptr;
+    }
+}
+
 void Remove(const D3DResource* pResource) {
     const auto found = s_state.m_textures.find(pResource);
     if (found != s_state.m_textures.end()) {
-        glDeleteTextures(1, &found->second.m_name);    // drawing calls that are not finished keep it alive
+        const Texture& texture = found->second;
+        // Drawing calls that are not finished keep it alive.
+        glDeleteTextures(1, texture.m_pLarger != nullptr ? &texture.m_ownName : &texture.m_name);
         s_state.m_textures.erase(found);
     }
 }
 
-const Texture* Find(D3DResource* pResource) {
+Texture* Find(D3DResource* pResource) {
     std::vector<const D3DResource*> forgotten;
     {
         std::lock_guard<std::mutex> lock(s_state.m_mutex);
@@ -244,7 +301,13 @@ GLint GetAddressMode(uint32_t mode) {
 }  // namespace
 
 const Texture* GetTexture(D3DResource* pResource) {
-    if (const Texture* const pTexture = Find(pResource)) {
+    if (Texture* const pTexture = Find(pResource)) {
+        AskForLarger(*pTexture, *pResource);
+        if (pTexture->m_pLarger != nullptr) {
+            MarkHdTexture(*pTexture->m_pLarger);
+            const GLuint larger = pTexture->m_pLarger->m_shownName;
+            pTexture->m_name = larger != 0 ? larger : pTexture->m_ownName;
+        }
         return pTexture;
     }
     Texture texture{};
@@ -253,6 +316,33 @@ const Texture* GetTexture(D3DResource* pResource) {
     }
     Fill(texture, *pResource);
     return &(s_state.m_textures[pResource] = texture);
+}
+
+bool IsUnchanged(D3DResource* pResource) {
+    {
+        std::lock_guard<std::mutex> lock(s_state.m_mutex);
+        if (!s_state.m_forgotten.empty()) {
+            return false;
+        }
+    }
+    const auto found = s_state.m_textures.find(pResource);
+    if (found == s_state.m_textures.end()) {
+        return false;
+    }
+    const Texture& texture = found->second;
+    if (texture.m_pQuestion != nullptr || (!texture.m_wasAsked && WantsHdTextures())) {
+        return false;                      // GetTexture still has to ask for the larger one, or to take the answer
+    }
+    if (texture.m_pLarger != nullptr) {
+        MarkHdTexture(*texture.m_pLarger);
+        const GLuint larger = texture.m_pLarger->m_shownName;
+        if (texture.m_name != (larger != 0 ? larger : texture.m_ownName)) {
+            return false;
+        }
+    }
+    uint32_t words[6];
+    CopyWords(*pResource, words);
+    return std::memcmp(words, texture.m_words, sizeof(words)) == 0;
 }
 
 const Texture* GetTargetTexture(D3DResource* pResource) {
@@ -267,6 +357,30 @@ const Texture* GetTargetTexture(D3DResource* pResource) {
         return nullptr;
     }
     return &(s_state.m_textures[pResource] = texture);
+}
+
+void ResizeTargetTextures() {
+    for (auto& [pResource, texture] : s_state.m_textures) {
+        const float scale = GetScale(texture.m_width, texture.m_height);
+        if (!texture.m_isTarget || texture.m_kind != SamplerKind::k2D || texture.m_scale == scale) {
+            continue;
+        }
+        const GLuint old = texture.m_name;
+        GLint swizzle[4];
+        glGetTextureParameteriv(old, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+        const GLsizei width = ToPixels(static_cast<int32_t>(texture.m_width), scale);
+        const GLsizei height = ToPixels(static_cast<int32_t>(texture.m_height), scale);
+        glCreateTextures(GL_TEXTURE_2D, 1, &texture.m_name);
+        if (!CreateStorage(texture.m_name, static_cast<GLsizei>(texture.m_levelCount), texture.m_format, width, height)) {
+            glDeleteTextures(1, &texture.m_name);
+            texture.m_name = old;
+            return;
+        }
+        glTextureParameteriv(texture.m_name, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+        CopyPixels(old, texture.m_name, width, height, texture.m_scale / scale);
+        glDeleteTextures(1, &old);
+        texture.m_scale = scale;
+    }
 }
 
 GLuint GetEmptyTexture(SamplerKind kind) {
@@ -322,6 +436,14 @@ GLuint GetSampler(const uint32_t* states) {
 void ForgetTexture(const D3DResource* pResource) {
     std::lock_guard<std::mutex> lock(s_state.m_mutex);
     s_state.m_forgotten.push_back(pResource);
+}
+
+void PrepareTexture(D3DResource& resource) {
+    const host::ResourceType type = host::GetType(resource);
+    HdQuestion question{};
+    if (type != host::kTypeCube && type != host::kTypeVolume && WantsHdTextures() && CopyFirstLevel(resource, question)) {
+        UseHdTexture(question.m_width, question.m_height, question.m_dataFormat, question.m_swizzle, question.m_rows);
+    }
 }
 
 }  // namespace opengl

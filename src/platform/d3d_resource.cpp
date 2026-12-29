@@ -156,6 +156,13 @@ D3DBuffer* D3DDevice_CreateIndexBuffer(uint32_t size, uint32_t /*usage*/, uint32
 void* D3DBuffer_Lock(D3DBuffer* pBuffer, uint32_t fence, uint32_t /*reason*/, uint32_t /*flags*/,
                      uint32_t /*address*/, uint32_t /*mipAddress*/, uint32_t firstByte, uint32_t /*size*/,
                      uint32_t /*lockFlags*/, uint32_t /*cacheFlags*/) {
+#if !TT_PLATFORM_APPLE      // there the graphics chip reads the indices themselves
+    // OpenGL gets a copy of the indices with each call. A wait would only make it forget its copies of all vertices, and the
+    // threads of the cloth lock their indices while the picture is drawn.
+    if (GetKind(*pBuffer->AsResource()) == kIndexBuffer) {
+        return HostPointer(firstByte);
+    }
+#endif
     const bool isBound = (pBuffer->m_common & D3DResource::kGpuBusyMask) != 0;
     hostRenderer_WaitForFence(isBound ? hostRenderer_GetCurrentFence() : fence);
     return HostPointer(firstByte);

@@ -26,6 +26,9 @@
 #include "rage/rage_string.h"
 #include "rage/time_manager.hpp"
 #include "platform/host_vector.hpp"
+#if !TT_PLATFORM_XBOX360
+#include "platform/host_events.hpp"
+#endif
 
 #include <cstring>
 
@@ -371,6 +374,9 @@ void pongBallAudio::PlayPaddle(const vec3* position, int32_t slot) {
         rage_snprintf(name, sizeof(name), "%s:%s", bank, kPaddleCues[loudness][paddleType]);
         paddle->SetSound(name);
     }
+#if !TT_PLATFORM_XBOX360
+    hostEvents_BallMetPaddle(slot, hit.m_finalSpeed, paddle->m_pEntry);
+#endif
 
     if (isFocusShot && MatchSlots()->m_onFire[slot][2].m_isSet) {
         rage::audControl* const focus = &m_focusSound;

@@ -103,12 +103,14 @@ inline void hostScene_DrawReflections(const pongReflections&, bool) {}
 inline void hostScene_End(grcRenderTarget*, bool) {}
 inline bool hostScene_ReplacesLights() { return false; }
 inline void hostScene_SetSteady(bool) {}
-inline void hostScene_KeepPicture() {}
 inline void hostScene_CoverPicture() {}
 inline void hostScene_FadePicture(grcRenderTarget*, uint32_t) {}
 #if TT_PLATFORM_XBOX360
+inline void hostScene_KeepPicture() {}
 inline bool hostScene_ReplacesMotionBlur() { return false; }
 #else
+/** Smooths the edges and sharpens the picture: src/platform/opengl/gl_effects.cpp. */
+void hostScene_KeepPicture();
 /** Without versions of its own such a host can only leave the motion blur out: TT_MOTION_BLUR=0. */
 bool hostScene_ReplacesMotionBlur();
 #endif

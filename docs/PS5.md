@@ -9,34 +9,90 @@ Nothing of the game is in the app. You need your own copy of the Xbox 360 disc.
 |Works|Not finished|
 |-|-|
 |Menus, movies, music and sound, whole matches|Matches run at 33 to 44 pictures per second, not at 60|
-|Saved games and settings|The picture is drawn at 1280x720 and made larger|
-|DualSense with vibration, up to four controllers|Slight glitches on the hands during fast shots|
-|The game in the internal storage or on a USB drive|Adaptive triggers, light bar, the controller's speaker|
-||No installer: the files are converted on a computer|
+|Saved games and settings, a screen with 3840x2160|More than 1280x720 for the picture itself, and smooth edges: built, but not tried on the console|
+|DualSense with vibration, up to four controllers; its speaker plays the player's own hits|Slight glitches on the hands during fast shots|
+|The game in the internal storage or on a USB drive|The controller's fine vibration and light: not tested on the console|
+||The installer was tried on Linux only, not on the console|
 
-The motion blur of the players is left out, because with fewer than 60 pictures per second it leaves long trails. The online service was not tried.
+The motion blur of the players is left out, because with fewer than 60 pictures per second it leaves long trails.
+
+## Playing online
+
+Not tried on the console yet. The code for it is the one that Linux uses, tested there; only the way to make a socket non-blocking is another.
+
+1. Run `tools/tt-server` on a computer at home, see [its README](../tools/tt-server/README.md).
+2. Write `sign_in.txt` as in [ONLINE.md](ONLINE.md#without-a-screen), and copy it to `/data/tabletennis/saved/`.
+3. Start the game. It signs in by itself and takes the password out of the file. If something is wrong, a message stands in the corner of the screen, and in `log.txt`.
+
+|What|On this console|
+|-|-|
+|Servers with `http://`|yes, for a server at home. The password and the keys can be read by others in the same network|
+|Servers with `https://`|no: there is no TLS in the app. So a server on the internet can only be used without encryption, which is not advisable|
+|Invitations|a message in the corner; accept it on the page of the server, on a phone for instance|
+|Friends, muting, signing out|on the page of the server|
+|Voice chat|the others can be heard, there is no microphone|
+|System link|no, see [ONLINE.md](ONLINE.md); use a server at home|
+
+## Install the app
+
+1. Build the app, see below, and copy the folder `PPSA99706` to `/data/homebrew/`.
+2. Register it with your homebrew loader or package tool. It is then on the home screen.
+
+Before you replace the app, close the game: Options button, "Close Game".
+
+## Bring your copy of the game
+
+The app converts your own copy at its first start, on the console. No computer is needed for that.
+
+1. You need one of these, of the edition for the USA and Europe:
+   - an image of the Xbox 360 disc, a file that ends in `.iso`. Images with other data in front of the game's part work too.
+   - a folder with the files of the disc: `default.xex`, `assets` and `movies`.
+2. Put it on a USB drive, or copy it to `/data`, for instance with FTP. It can be in a folder, and that in another one, but not deeper. An image can be larger than 4 GB, which FAT32 cannot hold: format the drive as exFAT.
+3. Start the app. It looks through `/data` and the USB drives. If it finds more than one copy, choose one.
+4. Choose where the game is to be kept: on the console or on a USB drive. That takes 4.2 GB. A USB drive must then be connected whenever you play.
+5. Wait until the progress reaches 100%. The game then starts by itself.
+
+|Button|Meaning|
+|-|-|
+|Up, down|another line|
+|Cross|choose|
+|Circle|back; while it converts: stop|
+
+Your copy is only read, never changed. Afterwards the game does not need it any more, and you can delete it. Keep it somewhere: a later version of the app can need the files converted again.
+
+**If something goes wrong**
+
+|What you see|What to do|
+|-|-|
+|The console is switched off, the app is closed or you stop it|Start the app again and choose "Go on". Finished files are kept|
+|"Your copy of the game was not found"|The page names the copies that it saw and why they cannot be used. Another edition or game does not work. Connect the drive and choose "Search again"|
+|"There is not enough room", "The drive is full"|Delete something on that drive and choose "Try again"|
+|"The installation has stopped"|Look whether the drive is still connected. If it stops at the same file each time, your copy is damaged|
+|The game was on a USB drive that is not connected|Connect it and choose "Search again"|
+
+To install again, delete `tabletennis/converted` and `tabletennis/game`. An installation that you have given up on another drive has to be deleted there by hand.
 
 ## Where the files go
 
-The app looks for a folder `tabletennis` in `/data` first, then on a USB drive: `/mnt/usb0` to `/mnt/usb3`, `/mnt/ext0` and `/mnt/ext1`. It takes the first one that has `game/assets/assets.rpf`.
+The app looks for a folder `tabletennis` with a finished installation: first where the player has put it, then in `/data`, `/mnt/usb0` to `/mnt/usb7`, `/mnt/ext0` and `/mnt/ext1`.
 
 ```
 /data/tabletennis/                  or tabletennis/ in the top folder of a USB drive
-    game/                           the files of the disc, unchanged (3.3 GB)
-        default.xex                 only needed for the conversion
-        assets/
-            assets.rpf
-            audio/
-            resource/
+    installing.txt                  only there while the installation is not finished
+    installed.json
+    game/                           as on the disc (1.4 GB)
+        assets/audio/
         movies/
-            attract_movie.bik       and the others
-    converted/                      made on a computer, see below (2.6 GB)
+    converted/                      (2.7 GB)
         assets/
             store.bin
             store.log
             assets/
                 assets.rpf.map
                 resource/
+            hd/                     only for the setting "HD textures", see tools/assets/README.md
+                index.bin
+                textures.bin
 
 /data/homebrew/PPSA99706/           the app
     eboot.bin
@@ -44,22 +100,16 @@ The app looks for a folder `tabletennis` in `/data` first, then on a USB drive: 
     sce_sys/
 ```
 
+You can also convert the archives on Linux with `convert_archives` ([README](DECOMPILATION.md#linux)) and copy the files of the disc to `game` and the result to `converted`. Then the app has nothing to ask.
+
 The app writes these, always to the internal storage:
 
 |Path|Content|
 |-|-|
-|`/data/tabletennis/saved/`|saved games and settings: keep it|
+|`/data/tabletennis/saved/`|saved games, settings and the key of the online service in `live.txt`: keep it, and do not give it away|
 |`/data/tabletennis/cache/`|compiled shaders and the like; may be deleted, the next start is then slower|
+|`/data/tabletennis/place.txt`|where the game is and from which copy it was made; may be deleted|
 |`/data/tabletennis/log.txt`|messages of the last start, also where it crashed; attach it to a report|
-
-## Install
-
-1. Convert the files of the disc on Linux, with the program `convert_archives` ([README](DECOMPILATION.md#linux)). The converted files for Linux are also those for the PlayStation 5.
-2. Copy `game` and `converted` to the console as shown above, for instance with FTP, or to a USB drive.
-3. Build the app, see below, and copy the folder `PPSA99706` to `/data/homebrew/`.
-4. Register it with your homebrew loader or package tool, and start it from the home screen.
-
-Before you replace the app, close the game: Options button, "Close Game". A start without the files shows a message and ends.
 
 ## Controls
 
@@ -72,6 +122,9 @@ Before you replace the app, close the game: Options button, "Close Game". A star
 |Left stick, right stick|the same|walk and aim, spin|
 |Options|START|pause|
 |Touch pad, pressed|BACK|change the camera|
+|R3 held, directional pad to the left|the same|settings of this port, see below|
+
+The settings are a small menu over the game, which goes on behind it. Up and down choose a line, left and right change it at once, and Circle or the same two buttons close it. They are kept in `saved/port_settings.txt`.
 
 ## Build
 
@@ -106,10 +159,17 @@ The renderer, the movies and the decoder for the sounds are those of the desktop
 |-|-|
 |`host_window.cpp`|the picture, with EGL; the library for OpenGL works in a thread of its own|
 |`host_audio.c`, `host_input.cpp`|sound and controllers|
+|`host_pad.cpp`, `pad_logic.hpp`, `pad_game.cpp`|light, fine vibration and speaker of the controller: the calls, what can be adjusted, and what the game says|
 |`host_files.c`, `app_files.cpp`|the folders above and the log|
+|`host_http.c`, `host_screens.c`|requests to the online service, and its messages|
+|`host_installer.cpp`|the drives; the pages of the installer are in `src/platform/installer_pages.cpp`, their drawing in `src/platform/opengl/gl_installer_view.cpp`, the work in `src/installer`|
 |`host_access.c`, `host_folders.c`, `host_exit.c`|functions of C that the system does not let an app call|
 |`host_crash.c`|writes to the log where the program has crashed|
 
 - The game keeps pointers in 32 bits. The console loads an app below 4 GB, and the heap is direct memory there.
 - The system stops an app that calls the kernel itself. `llvm-objdump -d build_ps5/linked.elf | grep -w syscall` must find nothing.
 - Drawing calls with a storage buffer, or with strips and fans, are slow in the OpenGL library. So the renderer uses buffer textures and lists of triangles.
+- The library needs about 0.03 ms for each drawing call, however small it is. So calls that follow each other and need the same state become one. `merge_draws 0` in `port_settings.txt` leaves that out, `merge_draws 2` leaves it out in every other 600 pictures, to measure what it brings. With motion blur or more than 720 lines only `merge_draws 3` does it, because it is not proven there that the picture stays the same.
+- `fast_clears 1` lets a clear wait until its target is used, leaves it out if another one follows before that, and draws a triangle instead of `glClearBuffer`. It is off until it has been measured on the console; `fast_clears 2` is for that.
+- Before each drawing call the library goes through all bytes of the constants. So a shader gets only as many as it reads. `few_constants 0` gives it all 256 again, and `few_constants 2` is for measuring.
+- Every 600 pictures the log says how long a picture took and how much of that was the game, its drawing calls and the wait for OpenGL.

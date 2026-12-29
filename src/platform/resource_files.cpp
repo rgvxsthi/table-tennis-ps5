@@ -237,12 +237,21 @@ static bool HasNoBystanders(const char* name) {
     return false;
 }
 
+/** What to do about a file that is missing. */
+#if TT_PLATFORM_APPLE
+constexpr char kAdvice[] = "Run in the folder of the project: python3 -m tools.assets.convert";
+#elif TT_PLATFORM_PS5
+constexpr char kAdvice[] = "Delete the folder tabletennis/converted: the game then converts your copy again when it starts";
+#else
+constexpr char kAdvice[] = "Run convert_archives, see tools/assets/convert_archives.cpp";
+#endif
+
 void hostResource_ReportMissing(const char* name) {
     if (!hostFiles_HasArchives() || HasNoBystanders(name)) {
         return;    // the stand-in files do not have everything
     }
-    std::fprintf(stderr, "[host] the resource file %s is missing: it has not been converted, or its kind is not known yet. Run in the "
-                         "folder of the project: python3 -m tools.assets.convert\n", name);
+    std::fprintf(stderr, "[host] the resource file %s is missing: it has not been converted, or its kind is not known yet. %s\n",
+                 name, kAdvice);
     std::_Exit(2);
 }
 
@@ -256,6 +265,6 @@ void hostResource_ReportNotStreamed(const char* name) {
     }
     if (hostFiles_HasArchives() && reported.insert(name).second) {
         std::fprintf(stderr, "[host] the resource file %s cannot be opened, so what is in it will not appear: it has not been converted. "
-                             "Run in the folder of the project: python3 -m tools.assets.convert\n", name);
+                             "%s\n", name, kAdvice);
     }
 }

@@ -11,7 +11,23 @@ The game plays over the internet, and Xbox Live no longer answers it. `tools/tt-
 - The player stays signed in from then on. When the server does not answer, the game goes on without it and tries again after 5, 10, 30 and then every 60 seconds.
 - An account can only play on one console at a time. The last one that signs in wins.
 
-`TT_SERVER`, `TT_GAMERTAG` and `TT_PASSWORD` sign in at the start without the screen. On systems without a sign-in screen (Windows, Linux) this is the only way; the account has to exist, which the page of the server can do.
+### Without a screen
+
+Linux, Windows and the PlayStation 5 have no sign-in screen. There the game reads a text file at the start, `saved/sign_in.txt`, in the same folder as `live.txt`:
+
+```
+server 192.168.1.20
+gamertag Anna
+password something you use nowhere else
+account new
+```
+
+- The last line makes the account. Leave it out when there is one already.
+- When the server has said yes or no, the game takes the lines `password` and `account` out of the file, and `live.txt` keeps the key as above. They stay when the server did not answer or the password was not sent, so that the next start tries again. Without a line `password` the file does nothing.
+- The password goes through the network as it is unless the server has https. The game refuses that for an address that is not at home; write the address in full, like `http://play.example.org:3074`, if you want it anyway.
+- Another password or account: write the file again.
+
+`TT_SERVER`, `TT_GAMERTAG` and `TT_PASSWORD` do the same for one start, for an account that exists, and then the file is not read.
 
 ## What works
 
@@ -26,7 +42,7 @@ The game plays over the internet, and Xbox Live no longer answers it. `tools/tt-
 |voice chat|with the microphone of the computer, see below|
 |pictures of players|not there|
 
-System link needs no server, but both computers have to be in one network. On iOS, finding a match that way needs an entitlement from Apple (`com.apple.developer.networking.multicast`), which this project does not have.
+System link needs no server, but both computers have to be in one network. The menus use it in place of a server only with the argument `-forcesyslink`, a switch of the original's developers, and a signed-in player. Two copies on Linux find each other that way and meet in the lobby, but the match does not start: they stay at "Connecting". The PlayStation 5 gives a program no arguments. For a match at home, use a server at home. The game uses the UDP ports 1000 and 1001 for it. Linux and the PlayStation 5 do not give ports below 1024 to a program like this one; there it takes 31000 and 31001, and what is sent to one of the low ports goes to the high one as well. A build from before this change is found only if it has the low ports. On iOS, finding a match that way needs an entitlement from Apple (`com.apple.developer.networking.multicast`), which this project does not have.
 
 ## Voice chat
 
@@ -55,4 +71,6 @@ cmake -S . -B build && cmake --build build --target client_console
 python3 tools/tt-server/tests/client_test.py path/to/tt-server build/client_console
 ```
 
-`client_console` is `src/xam` without the game. The test starts a server and two of them and lets them find each other, play a ranked match, read the leaderboards, join a friend, and lose and find the server again.
+With `-DTT_PLAIN_HTTP=ON` the requests go through the sockets of `src/platform/ps5/host_http.c` in place of libcurl, to test those on a computer.
+
+`client_console` is `src/xam` without the game. The test starts a server and two of them and lets them find each other, play a ranked match, read the leaderboards, join a friend, sign in with the file, and lose and find the server again. One test puts a server between them that answers with nonsense.

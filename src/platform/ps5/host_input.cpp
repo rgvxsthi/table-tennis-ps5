@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <mutex>
 
+#include "host_pad.h"
 #include "sce.h"
 
 static_assert(static_cast<int>(kSceUserCount) == static_cast<int>(kHostPadCount), "one controller for each user");
@@ -50,23 +51,41 @@ void UpdatePads() {
     if (sceUserServiceGetLoginUserIdList(users) != 0) {
         users[0] = s_firstUser;
     }
-    for (int i = 1; i < kSceUserCount; ++i) {
-        if (users[i] == s_firstUser) {
-            users[i] = users[0];
-            users[0] = s_firstUser;
+    // Who is signed in keeps his place when somebody else signs out; the new ones get the free places, the first user first.
+    int32_t places[kHostPadCount] = { -1, -1, -1, -1 };
+    for (int32_t& user : users) {
+        for (int i = 0; i < kHostPadCount && user != -1; ++i) {
+            if (s_pads[i].m_user == user) {
+                places[i] = user;
+                user = -1;
+            }
+        }
+    }
+    for (const bool isFirst : { true, false }) {
+        for (int32_t& user : users) {
+            for (int i = 0; i < kHostPadCount && user != -1 && (user == s_firstUser) == isFirst; ++i) {
+                if (places[i] == -1) {
+                    places[i] = user;
+                    user = -1;
+                }
+            }
         }
     }
     for (int i = 0; i < kHostPadCount; ++i) {
         Pad& pad = s_pads[i];
-        if (pad.m_user != users[i]) {
+        if (pad.m_user != places[i]) {
             if (pad.m_handle >= 0) {
+                hostPad_SetController(i, -1, -1);
                 scePadClose(pad.m_handle);
             }
-            pad.m_user = users[i];
+            pad.m_user = places[i];
             pad.m_handle = -1;
         }
         if (pad.m_user != -1 && pad.m_handle < 0) {
             pad.m_handle = scePadOpen(pad.m_user, 0, 0, nullptr);
+            if (pad.m_handle >= 0) {
+                hostPad_SetController(i, pad.m_user, pad.m_handle);
+            }
         }
     }
 }
@@ -97,16 +116,24 @@ bool hostInput_GetPad(uint32_t user, XINPUT_GAMEPAD* pad) {
     };
     *pad = {};
     if (buttonScript_IsUsed()) {
-        return user == 0 && buttonScript_Read(hostRenderer_GetPictureNumber(), *pad);
+        return buttonScript_Read(hostRenderer_GetPictureNumber(), *pad, user);
+    }
+    if (user == 0) {
+        padGame_Update();
     }
     std::lock_guard<std::mutex> lock(s_mutex);
     UpdatePads();
     ScePadState state = {};
-    if (user >= kHostPadCount || s_pads[user].m_handle < 0 || scePadReadState(s_pads[user].m_handle, &state) != 0 ||
-        !state.m_isConnected) {
+    if (user >= kHostPadCount || s_pads[user].m_handle < 0) {
         return false;
     }
-    if ((state.m_buttons & static_cast<uint32_t>(kScePadIntercepted)) != 0) {
+    const bool isConnected = scePadReadState(s_pads[user].m_handle, &state) == 0 && state.m_isConnected != 0;
+    const bool isIntercepted = (state.m_buttons & static_cast<uint32_t>(kScePadIntercepted)) != 0;
+    hostPad_SetInput(static_cast<int>(user), isConnected, isConnected && !isIntercepted);
+    if (!isConnected) {
+        return false;
+    }
+    if (isIntercepted) {
         return true;        // connected, but nothing is held down
     }
     for (const auto& button : kButtons) {
@@ -128,8 +155,7 @@ bool hostInput_SetRumble(uint32_t user, uint16_t lowFrequency, uint16_t highFreq
     if (user >= kHostPadCount || s_pads[user].m_handle < 0) {
         return false;
     }
-    const ScePadVibration vibration = { static_cast<uint8_t>(lowFrequency >> 8), static_cast<uint8_t>(highFrequency >> 8) };
-    scePadSetVibration(s_pads[user].m_handle, &vibration);
+    hostPad_SetMotors(static_cast<int>(user), static_cast<uint8_t>(lowFrequency >> 8), static_cast<uint8_t>(highFrequency >> 8));
     return true;
 }
 

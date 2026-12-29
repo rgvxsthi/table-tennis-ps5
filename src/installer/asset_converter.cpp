@@ -216,7 +216,16 @@ struct Built {
     std::set<int32_t> m_classes;
 };
 
-Built Build(AssetStore& store, const RpfArchive& archive, const std::string& path, const BuildParts& parts) {
+/** A damaged archive can hold itself. */
+void CheckDepth(int depth, const std::string& path) {
+    constexpr int kDeepest = 4;
+    if (depth > kDeepest) {
+        throw Error(path + ": there are too many archives in each other");
+    }
+}
+
+Built Build(AssetStore& store, const RpfArchive& archive, const std::string& path, const BuildParts& parts, int depth = 0) {
+    CheckDepth(depth, path);
     struct Entry {
         uint32_t m_words[4];
     };
@@ -247,7 +256,7 @@ Built Build(AssetStore& store, const RpfArchive& archive, const std::string& pat
         FileRecord record;
         if (EndsWith(full, ".rpf")) {
             SourcePtr source = parts.m_openArchive != nullptr ? parts.m_openArchive(full) : nullptr;
-            Built inner = Build(store, RpfArchive(source != nullptr ? source : archive.OpenArchive(entry), full), full, parts);
+            Built inner = Build(store, RpfArchive(source != nullptr ? source : archive.OpenArchive(entry), full), full, parts, depth + 1);
             record = std::move(inner.m_record);
             built.m_classes.insert(inner.m_classes.begin(), inner.m_classes.end());
         } else {
@@ -307,7 +316,8 @@ Buffer ArchiveFile::Read() const {
     return data.Size() == m_size ? std::move(data) : Unpack(data, m_size);
 }
 
-std::vector<ArchiveFile> ListArchive(const SourcePtr& source, const std::string& path) {
+std::vector<ArchiveFile> ListArchive(const SourcePtr& source, const std::string& path, int depth) {
+    CheckDepth(depth, path);
     std::vector<ArchiveFile> files;
     const auto archive = std::make_shared<const RpfArchive>(source, path);
     WalkFolders(*archive, path, [&](uint32_t, uint32_t number, const std::string& full) {
@@ -316,7 +326,7 @@ std::vector<ArchiveFile> ListArchive(const SourcePtr& source, const std::string&
             return;
         }
         if (EndsWith(full, ".rpf")) {
-            std::vector<ArchiveFile> inner = ListArchive(archive->OpenArchive(entry), full);
+            std::vector<ArchiveFile> inner = ListArchive(archive->OpenArchive(entry), full, depth + 1);
             std::move(inner.begin(), inner.end(), std::back_inserter(files));
         } else {
             files.push_back({full, archive->OpenStored(entry), entry.m_size});

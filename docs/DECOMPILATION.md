@@ -66,7 +66,7 @@ What the number does not show:
 |Works|Not finished|
 |-|-|
 |Menus, movies, characters, music and sound, whole matches|The effects and the page "Graphics Settings" of the Mac|
-|Controllers; on Linux nearly 60 pictures per second in matches|No keyboard and no installer: the files are converted by a command|
+|Controllers; on Linux nearly 60 pictures per second in matches|No keyboard; on Linux no installer: the files are converted by a command|
 |Saved games|PlayStation 5: 33 to 44 pictures per second in matches, drawn at 1280x720, slight glitches on the hands during fast shots|
 
 Linux was tried on x86-64 with Ubuntu 24.04 and a graphics chip of AMD. ARM is not supported yet. The PlayStation 5 was a Slim with firmware 14.23.
@@ -135,17 +135,17 @@ Shaders and movies need no conversion here. To keep the files elsewhere, set `TT
 
 Only for a console that can start homebrew. In short; [docs/PS5.md](PS5.md) has the details, the tools and the controls:
 
-1. Convert the archives on Linux, as above. The converted files are the same for both.
-2. Copy the files of the disc to `/data/tabletennis/game/` and the folder `converted` to `/data/tabletennis/converted/`. A folder `tabletennis` on a USB drive works too.
-3. Build the app with `sh tools/ps5/build.sh` and copy `build_ps5/PPSA99706` to `/data/homebrew/`.
-4. Register it with your homebrew loader and start it from the home screen.
+1. Build the app with `sh tools/ps5/build.sh` and copy `build_ps5/PPSA99706` to `/data/homebrew/`.
+2. Register it with your homebrew loader.
+3. Put your copy of the game, a disc image or a folder with its files, on a USB drive or into `/data`.
+4. Start the app from the home screen. The first time it converts your copy ([how](PS5.md#bring-your-copy-of-the-game)).
 
 ### Where the files go
 
 ||macOS|Linux, from the folder of the project|PlayStation 5|
 |-|-|-|-|
-|Files of the disc|any place; the installer asks|`gamefiles/`|`/data/tabletennis/game/`|
-|Check that this is there||`gamefiles/assets/assets.rpf`|`/data/tabletennis/game/assets/assets.rpf`|
+|Files of the disc|any place; the installer asks|`gamefiles/`|a USB drive or `/data`; the installer looks for them|
+|Check that this is there||`gamefiles/assets/assets.rpf`||
 |Converted archives|`~/Library/Application Support/TableTennis/converted/`|`converted/assets/store.bin`|`/data/tabletennis/converted/assets/store.bin`|
 |Saved games|`~/Library/Application Support/TableTennis/saves/`|`cache/saved/`|`/data/tabletennis/saved/`|
 |Messages|`~/Library/Application Support/TableTennis/logs/`|the terminal|`/data/tabletennis/log.txt`|
@@ -246,4 +246,4 @@ Related: [re3](https://github.com/GTAmodding/re3), [reVC](https://github.com/GTA
 
 This project is for educational and preservation purposes. You must own a legal copy of Rockstar Presents Table Tennis to use this software. No game assets are included in this repository.
 
-The code is under CC0, except `src/platform/apple/liberty_effects.metal` and `tools/assets/liberty_shadows.metal`, which come from LibertyRecomp and are under the [GPL version 3](../LICENSES/GPL-3.0.txt). `src/platform/apple/smaa_shaders.metal` and `smaa_tables.hpp` come from SMAA and have its terms at their beginning. The reader of disc images is after xdvdfs ([MIT](../LICENSES/xdvdfs-MIT.txt)). The fonts of the installer are [Squada One](../LICENSES/SquadaOne-OFL.txt) and [Urbanist](../LICENSES/Urbanist-OFL.txt), under the Open Font License. A program built with `tools/assets/ffmpeg/build.sh` contains parts of FFmpeg under the [LGPL version 2.1](../LICENSES/FFmpeg-LGPL-2.1.txt). A program that contains the files from LibertyRecomp can only be passed on under the terms of the GPL. The same goes for an app for the PlayStation 5, because of the tools that it is built with ([docs/PS5.md](PS5.md#build)).
+The code is under CC0, except `src/platform/apple/liberty_effects.metal` and `tools/assets/liberty_shadows.metal`, which come from LibertyRecomp and are under the [GPL version 3](../LICENSES/GPL-3.0.txt). `src/platform/apple/smaa_shaders.metal` and `smaa_tables.hpp` come from SMAA and have its terms at their beginning. `src/platform/opengl/gl_effects.cpp` has the terms of SMAA and of AMD's FidelityFX Super Resolution 1 (MIT), both at its beginning. The reader of disc images is after xdvdfs ([MIT](../LICENSES/xdvdfs-MIT.txt)). The fonts of the installer are [Squada One](../LICENSES/SquadaOne-OFL.txt) and [Urbanist](../LICENSES/Urbanist-OFL.txt), under the Open Font License. A program built with `tools/assets/ffmpeg/build.sh` contains parts of FFmpeg under the [LGPL version 2.1](../LICENSES/FFmpeg-LGPL-2.1.txt). A program that contains the files from LibertyRecomp can only be passed on under the terms of the GPL. The same goes for an app for the PlayStation 5, because of the tools that it is built with ([docs/PS5.md](PS5.md#build)).

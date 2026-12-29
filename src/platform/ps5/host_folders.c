@@ -21,6 +21,8 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include "game_folder.h"
+
 /* The name behind DIR in the library's header. */
 struct _dirdesc {
     int  m_file;
@@ -38,27 +40,49 @@ int access(const char* path, int mode)
 
 int _fstatfs(int file, void* status);
 
+/* The console may write more than the header's structure has. The first members are the same in all versions. */
+typedef union DriveStatus { struct statfs m_status; char m_room[0x1000]; } DriveStatus;
+
+/** 0, or -1 if there is no such folder. The free space is 0 if the console does not tell it. */
+static int ReadDrive(const char* path, DriveStatus* drive)
+{
+    memset(drive, 0, sizeof(*drive));
+    const int file = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (file < 0) {
+        return -1;
+    }
+    if (_fstatfs(file, drive) != 0 || drive->m_status.f_bavail < 0) {
+        drive->m_status.f_bavail = 0;
+    }
+    close(file);
+    return 0;
+}
+
 /** Only the sizes. Where the console does not tell the free space there is enough: a full drive shows itself when writing. */
 int statvfs(const char* restrict path, struct statvfs* restrict status)
 {
     enum { kUnknownBlocks = 0x40000, kUnknownBlockSize = 0x1000 };     /* 1 GB */
 
-    /* The console may write more than the header's structure has. The first members are the same in all versions. */
-    union { struct statfs m_status; char m_room[0x1000]; } drive;
-    const int file = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (file < 0) {
+    DriveStatus drive;
+    if (ReadDrive(path, &drive) != 0) {
         return -1;
     }
-    memset(&drive, 0, sizeof(drive));
-    const int result = _fstatfs(file, &drive);
-    close(file);
-    const bool isKnown = result == 0 && drive.m_status.f_bavail > 0;
+    const bool isKnown = drive.m_status.f_bavail > 0;
     memset(status, 0, sizeof(*status));
     status->f_bsize = status->f_frsize = isKnown ? drive.m_status.f_bsize : kUnknownBlockSize;
     status->f_blocks = isKnown ? drive.m_status.f_blocks : kUnknownBlocks;
     status->f_bfree = isKnown ? drive.m_status.f_bfree : kUnknownBlocks;
     status->f_bavail = isKnown ? (fsblkcnt_t)drive.m_status.f_bavail : kUnknownBlocks;
     return 0;
+}
+
+int64_t ps5_GetFreeSpace(const char* folder)
+{
+    DriveStatus drive;
+    if (ReadDrive(folder, &drive) != 0 || drive.m_status.f_bavail == 0) {
+        return -1;
+    }
+    return drive.m_status.f_bavail * (int64_t)drive.m_status.f_bsize;
 }
 
 DIR* opendir(const char* path)

@@ -37,6 +37,9 @@
 #include "rage/math/random.hpp"
 #include "rage/time_manager.hpp"
 #include "platform/host_vector.hpp"
+#if !TT_PLATFORM_XBOX360
+#include "platform/host_events.hpp"
+#endif
 
 extern uint8_t g_cheatStates[];                          // @ 0x825C5EC8  options
 extern int32_t g_lastPointWinner;                 // @ 0x825C76B8  the player who won the last point
@@ -149,6 +152,9 @@ audMsgSink::audMsgSink() {
 void audMsgSink::Process(const pongMessage* pMessage) {
     constexpr int kGroupShift = 11;
 
+#if !TT_PLATFORM_XBOX360
+    hostEvents_GameMessage(*pMessage);
+#endif
     switch (pMessage->m_id >> kGroupShift) {
         case msgBall::kBounceTableA >> kGroupShift:
             OnBallMessage(*pMessage);

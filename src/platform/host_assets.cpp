@@ -128,6 +128,10 @@ hostAssetResult Refuse(const char* path, const std::string& reason, const char* 
 #if TT_PLATFORM_APPLE
         std::fprintf(stderr, "[host] %s cannot be used: %s. Run in the folder of the project: python3 -m tools.assets.%s\n",
                      path, reason.c_str(), pModule);
+#elif TT_PLATFORM_PS5
+        (void)pModule;
+        std::fprintf(stderr, "[host] %s cannot be used: %s. Delete the folder tabletennis/converted: the game then converts your "
+                             "copy again when it starts\n", path, reason.c_str());
 #else
         (void)pModule;
         std::fprintf(stderr, "[host] %s cannot be used: %s. Run convert_archives, see tools/assets/convert_archives.cpp\n",

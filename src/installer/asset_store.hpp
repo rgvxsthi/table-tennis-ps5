@@ -52,6 +52,7 @@ constexpr uint64_t kPlaceInMods = uint64_t{1} << 62;
 class AssetStore {
 public:
     /** Opens or makes the store in a folder. What another version has written, or what was not finished, is dropped.
+     *  Throws if another program has it open for writing.
      *  With `pBase` it is the store of the mods, and pieces of the game's store are not written again. */
     explicit AssetStore(std::string folder, const StoreContent* pBase = nullptr);
     ~AssetStore();
@@ -75,6 +76,7 @@ public:
 
 private:
     void OpenLog();
+    void Close();
 
     std::string m_folder;
     int m_file = -1;
@@ -94,8 +96,9 @@ struct MappedArchive {
 /** Throws if there is none, or if another version has written it. */
 MappedArchive OpenMappedArchive(const std::string& folder, const std::string& mapPath);
 
-/** True if this program can use the archive: the layouts of its classes are those that the tables have. */
-bool IsMapCurrent(const std::string& mapPath);
+/** True if this program can use the archive: the layouts of its classes are those that the tables have. `pEnd` is raised to
+ *  the size that store.bin must have for it. */
+bool IsMapCurrent(const std::string& mapPath, uint64_t* pEnd = nullptr);
 
 /** Writes a file next to the old one, which it then replaces. Makes the folders. */
 void ReplaceFile(const std::string& path, const void* pData, size_t size);

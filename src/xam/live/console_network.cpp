@@ -27,6 +27,8 @@
 #include <unistd.h>
 #include <vector>
 
+#include "platform/host_socket.h"
+
 namespace xlive::network {
 namespace {
 
@@ -47,6 +49,8 @@ constexpr size_t kSessionOffset = 20, kProbeOffset = 28;
 constexpr uint8_t kLinkMagic[3] = {'T', 'T', 'L'};
 constexpr size_t kLinkHeaderSize = sizeof(kLinkMagic) + 1 + sizeof(Machine);
 
+constexpr uint16_t kFirstFreePort = CONSOLE_NETWORK_FIRST_FREE_PORT, kHighPorts = CONSOLE_NETWORK_HIGH_PORTS;
+
 /** The server gives out 240.0.0.0 to 255.255.255.254, which no network uses. */
 bool IsRelayed(uint32_t ip) { return ntohl(ip) >> 28 == 0xF && ip != INADDR_BROADCAST; }
 
@@ -66,7 +70,7 @@ struct State {
     Machine m_machine{};
     std::map<int, uint16_t> m_ports;                    // of the game's sockets
     std::map<uint16_t, std::deque<Packet>> m_arrived;   // through the relay, for each port
-    std::map<uint32_t, Known> m_consoles;               // for each address
+    std::map<uint32_t, Known> m_consoles;               // for each address; see FindKnownLocked
 
     // the relay
     RelayAccess m_access;
@@ -87,11 +91,24 @@ State& GetState() {
     return s_state;
 }
 
+/** Anybody can send packets with made-up addresses, so the list starts anew when it is full. */
+Known& FindKnownLocked(uint32_t ip) {
+    constexpr size_t kMostConsoles = 1024;
+
+    std::map<uint32_t, Known>& consoles = GetState().m_consoles;
+    if (consoles.size() >= kMostConsoles && consoles.count(ip) == 0) {
+        consoles.clear();
+    }
+    return consoles[ip];
+}
+
 // ── The relay ───────────────────────────────────────────────────────────────
 
 int ConnectRelay(const RelayAccess& access) {
     addrinfo hints = {};
     hints.ai_socktype = SOCK_DGRAM;
+    in_addr number;
+    hints.ai_flags = inet_pton(AF_INET, access.m_host.c_str(), &number) == 1 ? AI_NUMERICHOST : 0;
     addrinfo* list = nullptr;
     const std::string port = std::to_string(access.m_port);
     if (getaddrinfo(access.m_host.c_str(), port.c_str(), &hints, &list) != 0) {
@@ -107,7 +124,7 @@ int ConnectRelay(const RelayAccess& access) {
     }
     freeaddrinfo(list);
     if (result >= 0) {
-        fcntl(result, F_SETFL, fcntl(result, F_GETFL) | O_NONBLOCK);
+        hostSocket_SetNonBlocking(result, 1);
         fcntl(result, F_SETFD, FD_CLOEXEC);
     }
     return result;
@@ -161,12 +178,11 @@ void HandleRelayPacket(const uint8_t* pPacket, size_t size) {
             return static_cast<uint16_t>(pPacket[offset] << 8 | pPacket[offset + 1]);
         };
         const uint16_t fromPort = readPort(kPortsOffset), toPort = readPort(kPortsOffset + 2);
-        std::memcpy(state.m_consoles[from].m_machine.data(), pPacket + kMachineOffset, sizeof(Machine));
+        std::memcpy(FindKnownLocked(from).m_machine.data(), pPacket + kMachineOffset, sizeof(Machine));
         const bool isBound = std::any_of(state.m_ports.begin(), state.m_ports.end(),
                                          [toPort](const auto& item) { return item.second == toPort; });
-        std::deque<Packet>& arrived = state.m_arrived[toPort];
-        if (isBound && arrived.size() < kMostWaiting) {
-            arrived.push_back({from, fromPort, {pPacket + kReceivedDataOffset, pPacket + size}});
+        if (isBound && state.m_arrived[toPort].size() < kMostWaiting) {
+            state.m_arrived[toPort].push_back({from, fromPort, {pPacket + kReceivedDataOffset, pPacket + size}});
         }
     } else if ((type == kProbe || type == kProbeAnswer) && size >= kProbeOffset + kProbeSize) {
         XNKID session;
@@ -226,7 +242,11 @@ void RunRelay() {
         const int socket = state.m_socket;
         lock.unlock();
         pollfd wait = {socket, POLLIN, 0};
-        if (poll(&wait, 1, 100) > 0) {
+        const int readyCount = poll(&wait, 1, 100);
+        if (readyCount < 0) {
+            std::this_thread::sleep_for(2ms);       // a system that refuses this: look again and again
+        }
+        if (readyCount != 0) {
             uint8_t packet[kMostPacket];
             ssize_t size;
             while ((size = recv(socket, packet, sizeof(packet), MSG_DONTWAIT)) > 0) {
@@ -257,6 +277,11 @@ int SendLink(int socket, uint8_t type, const void* pData, size_t size, int flags
     }
     std::memcpy(packet + kLinkHeaderSize, pData, size);
     const ssize_t sent = sendto(socket, packet, kLinkHeaderSize + size, flags, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+    if (const uint16_t port = ntohs(to.sin_port); port < kFirstFreePort) {
+        sockaddr_in high = to;              // the other game has only one of the two
+        high.sin_port = htons(port + kHighPorts);
+        sendto(socket, packet, kLinkHeaderSize + size, flags, reinterpret_cast<const sockaddr*>(&high), sizeof(high));
+    }
     return sent < 0 ? -1 : static_cast<int>(size);
 }
 
@@ -445,7 +470,12 @@ int ConsoleNetwork_Receive(int socket, void* data, int32_t size, int32_t flags, 
         if (received < 0) {
             return -1;
         }
-        if (static_cast<size_t>(received) < kLinkHeaderSize || std::memcmp(packet, kLinkMagic, sizeof(kLinkMagic)) != 0) {
+        const uint16_t port = ntohs(from->sin_port);
+        if (port >= kHighPorts && port < kHighPorts + kFirstFreePort) {
+            from->sin_port = htons(port - kHighPorts);          // the one that the other game has asked for
+        }
+        if (static_cast<size_t>(received) < kLinkHeaderSize || std::memcmp(packet, kLinkMagic, sizeof(kLinkMagic)) != 0 ||
+            IsRelayed(from->sin_addr.s_addr)) {     // nobody but the relay may speak for these
             continue;
         }
         Machine machine;
@@ -455,7 +485,7 @@ int ConsoleNetwork_Receive(int socket, void* data, int32_t size, int32_t flags, 
             if (machine == state.m_machine) {
                 continue;       // what this console has sent to everybody
             }
-            state.m_consoles[from->sin_addr.s_addr].m_machine = machine;
+            FindKnownLocked(from->sin_addr.s_addr).m_machine = machine;
         }
         const uint8_t type = packet[sizeof(kLinkMagic)];
         const size_t count = static_cast<size_t>(received) - kLinkHeaderSize;
@@ -494,11 +524,12 @@ bool ConsoleNetwork_FindIp(const XNADDR* console, const XNKID* session, uint32_t
     State& state = GetState();
     const std::lock_guard lock(state.m_mutex);
     const bool isLive = session != nullptr && session->ab[0] == kLiveSessionKind;
-    *ip = isLive ? (state.m_isOpen ? console->inaOnline : 0) : console->ina;
+    // The server says where another console is. It must not lead the game to a computer of the local network.
+    *ip = isLive ? (state.m_isOpen && IsRelayed(console->inaOnline) ? console->inaOnline : 0) : console->ina;
     if (*ip == 0) {
         return false;
     }
-    Known& known = state.m_consoles[*ip];
+    Known& known = FindKnownLocked(*ip);
     std::memcpy(known.m_machine.data(), console->abEnet, known.m_machine.size());
     return true;
 }

@@ -15,6 +15,13 @@
 
 namespace installer {
 
+WriteError::WriteError(const std::string& path, int code)
+    : Error(path + " cannot be written: " + std::strerror(code)), m_code(code) {}
+
+bool WriteError::IsDriveFull() const {
+    return m_code == ENOSPC || m_code == EDQUOT;
+}
+
 void ByteSource::CheckRange(uint64_t offset, size_t size) const {
     if (offset > Size() || size > Size() - offset) {
         throw Error("a place lies outside of the file");

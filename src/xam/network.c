@@ -10,6 +10,7 @@
 #include "xam/network.h"
 
 #include "live/console_network.h"
+#include "platform/host_socket.h"
 #include "platform/platform.h"
 
 #include <arpa/inet.h>
@@ -142,15 +143,7 @@ int NetDll_ioctlsocket(int caller, int32_t s, int32_t command, uint32_t* argumen
     int result = -1;
     switch ((uint32_t)command) {
     case 0x8004667Eu:                   /* FIONBIO: do not wait */
-        value = *argument != 0;
-#if TT_PLATFORM_PS5
-        {
-            enum { kNonBlocking = 0x1200 };     /* SO_NBIO; FIONBIO is refused */
-            result = setsockopt(s, SOL_SOCKET, kNonBlocking, &value, sizeof(value));
-        }
-#else
-        result = ioctl(s, FIONBIO, &value);
-#endif
+        result = hostSocket_SetNonBlocking(s, *argument != 0);
         if (result != 0) {
             fprintf(stderr, "[host] a socket cannot be made non-blocking: %s\n", strerror(errno));
         }
@@ -215,17 +208,20 @@ int NetDll_bind(int caller, int32_t s, const SOCKADDR_IN* name, int32_t length)
     }
     struct sockaddr_in host = ToHostAddress(name);
     int result = bind(s, (const struct sockaddr*)&host, sizeof(host));
-    if (result != 0 && host.sin_port != 0) {
-        /* On the console the ports belong to the game alone, and it does not expect this to fail. Some systems keep the
-         * ports below 1024 for themselves. */
+    const uint16_t port = ntohs(host.sin_port);
+    if (result != 0 && port != 0 && port < CONSOLE_NETWORK_FIRST_FREE_PORT) {
+        host.sin_port = htons(port + CONSOLE_NETWORK_HIGH_PORTS);
+        result = bind(s, (const struct sockaddr*)&host, sizeof(host));
+    }
+    if (result != 0 && port != 0) {
+        /* On the console the ports belong to the game alone, and it does not expect this to fail. */
         fprintf(stderr, "[host] port %u cannot be used (%s): a free port is used, "
-                        "other computers in the local network will not find this game\n", (unsigned)ntohs(host.sin_port),
-                strerror(errno));
+                        "other computers in the local network will not find this game\n", (unsigned)port, strerror(errno));
         host.sin_port = 0;
         result = bind(s, (const struct sockaddr*)&host, sizeof(host));
     }
     if (result == 0) {
-        ConsoleNetwork_OnBind(s, ntohs(name->sin_port));
+        ConsoleNetwork_OnBind(s, port);
     }
     return result;
 }

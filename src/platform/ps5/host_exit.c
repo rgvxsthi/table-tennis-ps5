@@ -13,10 +13,13 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include "host_pad.h"
 #include "sce.h"
+#include "xam/live/player.h"
 
 _Noreturn void _exit(int status)
 {
+    hostPad_Stop();
     const int32_t result = sceSystemServiceLoadExec("exit", NULL);
     fprintf(stderr, "[host] the end, with %d; the system says %x\n", status, (unsigned)result);
     for (;;) {
@@ -29,8 +32,10 @@ _Noreturn void _Exit(int status)
     _exit(status);
 }
 
+/* Objects are not destroyed: other threads still use them. */
 _Noreturn void exit(int status)
 {
+    livePlayer_Leave();
     fflush(NULL);
     _exit(status);
 }
