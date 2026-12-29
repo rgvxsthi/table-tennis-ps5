@@ -167,18 +167,35 @@ struct PendingDraw {
     std::vector<uint32_t> m_triangles;                  // indices of the calls before it
 };
 
+/**
+ * Our build of the PS5's library counts this from the start on, see tools/ps5/library.patch: the nanoseconds and the number of
+ * its waits for a place in the queue to the graphics chip and for the screen, and how often it has sent something to the chip.
+ */
+struct WaitTimes {
+    uint64_t m_queue, m_queueCount, m_screen, m_screenCount, m_batches;
+};
+
+struct PictureTime {
+    int64_t   m_ticks;      // from the end of the last picture to its own
+    int64_t   m_thread;     // of these, the wait for the library's thread
+    int64_t   m_show;       // and for the rest until the picture is on its way
+    WaitTimes m_waits;
+};
+
 /** How long each of several pictures took, for the log. */
 class PictureTimes {
 public:
-    void Add(uint32_t number, int64_t ticks, uint32_t callCount);
+    void Add(uint32_t number, const PictureTime& time, uint32_t callCount);
     /** Then it is empty again. `length`: of a tick, in milliseconds. */
     void Print(const char* pWhich, double length);
 
 private:
-    std::vector<int64_t> m_ticks;
-    uint64_t             m_callCount;       // that OpenGL got
-    int64_t              m_longest;
-    uint32_t             m_longestNumber, m_longestCallCount;
+    void PrintParts(double length) const;
+
+    std::vector<PictureTime> m_pictures;
+    uint64_t                 m_callCount;       // that OpenGL got
+    int64_t                  m_longest;
+    uint32_t                 m_longestNumber, m_longestCallCount;
 };
 
 struct State {
@@ -229,6 +246,7 @@ struct State {
     std::atomic<uint32_t>                              m_pictureCount;
     uint32_t                                           m_drawCount, m_skippedCount, m_mergedCount;
     int64_t                                            m_drawTicks, m_showTicks;    // since the last line in the log
+    PictureTime                                        m_time;                      // of this picture
     PictureTimes                                       m_times, m_slowTimes;        // since then, and of hostFrameTime_GetSlowPart
     const char*                                        m_pSlowPart;
 };
@@ -244,30 +262,82 @@ int64_t ReadTicks() {
 #endif
 }
 
-void PictureTimes::Add(uint32_t number, int64_t ticks, uint32_t callCount) {
-    if (m_ticks.empty() || ticks > m_longest) {
-        m_longest = ticks;
+#if TT_PLATFORM_PS5
+extern "C" __attribute__((weak)) WaitTimes ps5_wait_times;      // the library as it is published does not have it
+#endif
+
+/** Since the last call. The library's thread must have nothing to do. */
+WaitTimes TakeWaitTimes() {
+    WaitTimes times{};
+#if TT_PLATFORM_PS5
+    static WaitTimes s_last{};
+    if (&ps5_wait_times != nullptr) {
+        const WaitTimes now = ps5_wait_times;
+        times = {now.m_queue - s_last.m_queue, now.m_queueCount - s_last.m_queueCount, now.m_screen - s_last.m_screen,
+                 now.m_screenCount - s_last.m_screenCount, now.m_batches - s_last.m_batches};
+        s_last = now;
+    }
+#endif
+    return times;
+}
+
+constexpr double kLate = 17.5;      // milliseconds
+
+void PictureTimes::Add(uint32_t number, const PictureTime& time, uint32_t callCount) {
+    if (m_pictures.empty() || time.m_ticks > m_longest) {
+        m_longest = time.m_ticks;
         m_longestNumber = number;
         m_longestCallCount = callCount;
     }
     m_callCount += callCount;
-    m_ticks.push_back(ticks);
+    m_pictures.push_back(time);
+}
+
+/** What takes longer in the late pictures than in the others is what makes them late. */
+void PictureTimes::PrintParts(double length) const {
+    for (const bool isLate : {false, true}) {
+        double count = 0, whole = 0, thread = 0, show = 0, queue = 0, queueCount = 0, screen = 0, batches = 0;
+        for (const PictureTime& time : m_pictures) {
+            if ((static_cast<double>(time.m_ticks) * length > kLate) != isLate) {
+                continue;
+            }
+            ++count;
+            whole += static_cast<double>(time.m_ticks) * length;
+            thread += static_cast<double>(time.m_thread) * length;
+            show += static_cast<double>(time.m_show) * length;
+            queue += static_cast<double>(time.m_waits.m_queue) / 1e6;
+            queueCount += static_cast<double>(time.m_waits.m_queueCount);
+            screen += static_cast<double>(time.m_waits.m_screen) / 1e6;
+            batches += static_cast<double>(time.m_waits.m_batches);
+        }
+        if (count != 0) {
+            std::fprintf(stderr, "[opengl] %.0f %s pictures: %.2f ms, %.2f of them the library's thread, %.2f until it is shown; "
+                                 "the library waited %.2f for the queue (%.1f times), %.2f for the screen, and sent %.1f batches\n",
+                         count, isLate ? "late" : "other", whole / count, thread / count, show / count, queue / count,
+                         queueCount / count, screen / count, batches / count);
+        }
+    }
 }
 
 void PictureTimes::Print(const char* pWhich, double length) {
-    if (m_ticks.empty()) {
+    if (m_pictures.empty()) {
         return;
     }
-    const auto countLonger = [&](double time) {
-        return std::count_if(m_ticks.begin(), m_ticks.end(),
-                             [&](int64_t ticks) { return static_cast<double>(ticks) * length > time; });
+    const auto countLonger = [&](double limit) {
+        return std::count_if(m_pictures.begin(), m_pictures.end(),
+                             [&](const PictureTime& time) { return static_cast<double>(time.m_ticks) * length > limit; });
     };
+    const double whole = std::accumulate(m_pictures.begin(), m_pictures.end(), 0.0, [&](double sum, const PictureTime& time) {
+        return sum + static_cast<double>(time.m_ticks) * length;
+    });
+    const double count = static_cast<double>(m_pictures.size());
     std::fprintf(stderr, "[opengl] of %zu pictures %s %td took longer than 17.5 ms, %td longer than 25 ms, picture %u the "
-                         "longest: %.1f ms, OpenGL got %u calls; on average %.0f\n",
-                 m_ticks.size(), pWhich, countLonger(17.5), countLonger(25.0), m_longestNumber,
-                 static_cast<double>(m_longest) * length, m_longestCallCount,
-                 static_cast<double>(m_callCount) / static_cast<double>(m_ticks.size()));
-    m_ticks.clear();
+                         "longest: %.1f ms, OpenGL got %u calls; on average %.0f; the screen went without a new one %.0f times\n",
+                 m_pictures.size(), pWhich, countLonger(kLate), countLonger(25.0), m_longestNumber,
+                 static_cast<double>(m_longest) * length, m_longestCallCount, static_cast<double>(m_callCount) / count,
+                 std::max(whole * GetRefreshRate() / 1000.0 - count, 0.0));
+    PrintParts(length);
+    m_pictures.clear();
     m_callCount = 0;
 }
 
@@ -436,9 +506,13 @@ void SendBlocks();
 /** With a thread of the library, as on the PS5, this waits until that has done all drawing calls. */
 void ShowPicture() {
     const int64_t start = ReadTicks();
+    glGetError();       // the first half of the wait: OpenGL can only answer when its thread has done everything
+    const int64_t middle = ReadTicks();
     SwapWindow();
     SendBlocks();
     const int64_t ticks = ReadTicks() - start;
+    s_state.m_time.m_thread = middle - start;
+    s_state.m_time.m_show = ticks - s_state.m_time.m_thread;
     s_state.m_showTicks += ticks;
     s_state.m_drawTicks -= ticks;       // the function that is running now counts them too
 }
@@ -1986,8 +2060,10 @@ static void KeepTime(uint32_t number, uint32_t callCount) {
     static const int64_t s_firstTicks = ReadTicks();
     static int64_t s_lastTicks = s_firstTicks;
     const int64_t ticks = ReadTicks();
-    const int64_t pictureTicks = ticks - std::exchange(s_lastTicks, ticks);
-    s_state.m_times.Add(number, pictureTicks, callCount);
+    PictureTime& time = s_state.m_time;
+    time.m_ticks = ticks - std::exchange(s_lastTicks, ticks);
+    time.m_waits = TakeWaitTimes();
+    s_state.m_times.Add(number, time, callCount);
     const char* const pSlowPart = hostFrameTime_GetSlowPart();
     if (pSlowPart != s_state.m_pSlowPart) {
         if (s_state.m_pSlowPart != nullptr) {
@@ -2001,7 +2077,7 @@ static void KeepTime(uint32_t number, uint32_t callCount) {
         s_state.m_pSlowPart = pSlowPart;
     }
     if (pSlowPart != nullptr) {
-        s_state.m_slowTimes.Add(number, pictureTicks, callCount);
+        s_state.m_slowTimes.Add(number, time, callCount);
     }
 }
 
@@ -2031,7 +2107,9 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         SetColorMask(0, 0xF);
         glScissor(0, 0, width, height);
-        glClearBufferfv(GL_COLOR, 0, black);
+        if (shownWidth != width || shownHeight != height) {
+            glClearBufferfv(GL_COLOR, 0, black);
+        }
         glBindTextureUnit(0, pTexture->m_name);
         glBindSampler(0, s_state.m_linearSampler);
         glBindTextureUnit(1, s_state.m_gammaRamp);
