@@ -395,8 +395,7 @@ void* RunSound(void* argument) {
             Play(pad, outputs, kActuators, outputs.m_actuators, samples);
         }
         if (outputs.m_speaker >= 0) {
-            const float volume = padLogic::GetSpeakerVolume(hostSettings_Get(HOST_SETTING_PAD_SPEAKER),
-                                                            hostSettings_GetValueCount(HOST_SETTING_PAD_SPEAKER));
+            const float volume = padLogic::GetSpeakerVolume(hostSettings_Get(HOST_SETTING_PAD_SPEAKER));
             if (volume != outputs.m_volume) {
                 outputs.m_volume = volume;
                 std::fprintf(stderr, "[pad] controller %d: the volume of the speaker is %.2f\n", index, static_cast<double>(volume));

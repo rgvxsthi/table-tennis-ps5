@@ -27,8 +27,9 @@ struct Line {
     hostSetting m_setting;
     bool        m_isShown;      // false: nothing has been built yet that asks for it on this platform
     const char* m_pName;
-    const char* m_pValues[4];   // as many as hostSettings_GetValueCount
+    const char* m_pValues[5];   // as many as hostSettings_GetValueCount
     const char* m_pFile = nullptr;  // in the folder of the converted files: the line is only there with it
+    bool        m_isSlider = false; // it ends at both sides
 };
 constexpr bool kIsPs5 = TT_PLATFORM_PS5;     // only its controllers have been done
 /** From top to bottom. */
@@ -42,7 +43,7 @@ constexpr Line kLines[] = {
     {HOST_SETTING_MOTION_BLUR, true, "Motion blur", {"Off", "On"}},
     {HOST_SETTING_VIBRATION, kIsPs5, "Vibration", {"Off", "Original", "Fine"}},
     {HOST_SETTING_LIGHT_BAR, kIsPs5, "Light bar", {"Off", "On"}},
-    {HOST_SETTING_PAD_SPEAKER, kIsPs5, "Controller speaker", {"Off", "Low", "Medium", "High"}},
+    {HOST_SETTING_PAD_SPEAKER, kIsPs5, "Controller speaker", {"Off", "Low", "Medium", "High", "Max"}, nullptr, true},
     {HOST_SETTING_SHOW_SPEED, true, "Show FPS", {"Off", "On"}},
 };
 constexpr int kLineCount = static_cast<int>(std::size(kLines));
@@ -62,6 +63,7 @@ uint32_t s_owner;       // the user who has opened the menu
 std::atomic<bool> s_isOpen;
 std::atomic<int> s_chosen;
 std::atomic<bool> s_isMissing[kLineCount];     // its file, when the menu was opened
+std::atomic<bool> s_isRead;         // the game has asked for a controller. It does not while it shows the logos.
 std::atomic<bool> s_hasButton;      // somebody has pressed one since the start
 
 uint32_t GetDown(const XINPUT_GAMEPAD& pad) {
@@ -97,7 +99,10 @@ void Choose(int step) {
 void Change(int step) {
     const hostSetting setting = kLines[s_chosen].m_setting;
     const int count = hostSettings_GetValueCount(setting);
-    hostSettings_Set(setting, (hostSettings_Get(setting) + step + count) % count);
+    const int value = hostSettings_Get(setting) + step;
+    if (!kLines[s_chosen].m_isSlider || (value >= 0 && value < count)) {
+        hostSettings_Set(setting, (value + count) % count);
+    }
 }
 
 void UseButtons(uint32_t pressed) {
@@ -115,6 +120,7 @@ void UseButtons(uint32_t pressed) {
 }  // namespace
 
 void hostMenu_FilterPad(uint32_t user, XINPUT_GAMEPAD* pad) {
+    s_isRead = true;
     Player& player = s_players[user];
     const uint32_t down = GetDown(*pad);
     const uint32_t pressed = down & ~std::exchange(player.m_down, down);
@@ -158,7 +164,9 @@ int hostMenu_GetLines(hostMenuLine lines[HOST_SETTING_COUNT]) {
     for (int i = 0; s_isOpen && i < kLineCount; ++i) {
         const Line& line = kLines[i];
         if (IsShown(i)) {
-            lines[count++] = {line.m_pName, line.m_pValues[hostSettings_Get(line.m_setting)], i == s_chosen};
+            const int value = hostSettings_Get(line.m_setting);
+            const int stepCount = line.m_isSlider ? hostSettings_GetValueCount(line.m_setting) - 1 : 0;
+            lines[count++] = {line.m_pName, line.m_pValues[value], value, stepCount, i == s_chosen};
         }
     }
     return count;
@@ -171,7 +179,7 @@ bool hostMenu_ShowsHint() {
     } else if (s_hasButton && s_picturesLeft > 0) {
         --s_picturesLeft;
     }
-    return s_picturesLeft > 0;
+    return s_isRead && s_picturesLeft > 0;
 }
 
 #endif

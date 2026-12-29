@@ -31,6 +31,7 @@ void hostMenu_FilterPad(uint32_t user, XINPUT_GAMEPAD* pad);
 typedef struct hostMenuLine {
     const char* m_pName;
     const char* m_pValue;
+    int         m_step, m_stepCount;    /* of a slider, from 0 to m_stepCount; no slider if that is 0 */
     bool        m_isChosen;
 } hostMenuLine;
 
@@ -38,8 +39,8 @@ typedef struct hostMenuLine {
 int  hostMenu_GetLines(hostMenuLine lines[HOST_SETTING_COUNT]);
 
 /**
- * Once for each picture: whether to say how the menu is opened. From the start of the program until some seconds after the first
- * button, or until the menu has been opened.
+ * Once for each picture: whether to say how the menu is opened. From when the game first asks for a controller until some seconds
+ * after the first button, or until the menu has been opened.
  */
 bool hostMenu_ShowsHint(void);
 

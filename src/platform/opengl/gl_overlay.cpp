@@ -226,6 +226,19 @@ float AddHint(Painter& painter, float x, float middle, const char* pButton, cons
     return x + Painter::MeasureText(kSize, pText) + 26.0f;
 }
 
+/** A box for each step, in the middle of the place for the value. */
+void AddSlider(Painter& painter, float middle, float y, const hostMenuLine& line, const Color& color) {
+    constexpr float kStepWidth = 34.0f;
+    constexpr float kGap = 6.0f;
+    constexpr float kHeight = 7.0f;
+    Color rest = color;
+    rest.m_alpha = color.m_alpha / 4;
+    float x = middle - (static_cast<float>(line.m_stepCount) * (kStepWidth + kGap) - kGap) / 2;
+    for (int step = 0; step < line.m_stepCount; ++step, x += kStepWidth + kGap) {
+        painter.AddBox(x, y, kStepWidth, kHeight, kHeight / 2, step < line.m_step ? color : rest);
+    }
+}
+
 void AddMenu(Painter& painter, const hostMenuLine* lines, int count) {
     constexpr float kWidth = 680.0f;
     constexpr float kEdge = 32.0f;
@@ -252,8 +265,12 @@ void AddMenu(Painter& painter, const hostMenuLine* lines, int count) {
             painter.AddText(valueLeft + kValueWidth - Painter::MeasureText(kTextSize, ">"), base, kTextSize, ">", color);
         }
         painter.AddText(left + kEdge, base, kTextSize, line.m_pName, color);
-        painter.AddText(valueLeft + (kValueWidth - Painter::MeasureText(kTextSize, line.m_pValue)) / 2, base, kTextSize,
-                        line.m_pValue, color);
+        const bool hasSlider = line.m_stepCount != 0;
+        painter.AddText(valueLeft + (kValueWidth - Painter::MeasureText(kTextSize, line.m_pValue)) / 2,
+                        hasSlider ? base - 8.0f : base, kTextSize, line.m_pValue, color);
+        if (hasSlider) {
+            AddSlider(painter, valueLeft + kValueWidth / 2, y + kLineHeight - 16.0f, line, color);
+        }
     }
 
     const float middle = y + kHintHeight / 2;
@@ -262,7 +279,7 @@ void AddMenu(Painter& painter, const hostMenuLine* lines, int count) {
     AddHint(painter, x, middle, TT_PLATFORM_PS5 ? "@" : "B", "Close");
 }
 
-/** At the start of the program, in the middle at the top. */
+/** For hostMenu_ShowsHint, in the middle at the top. */
 void AddMenuHint(Painter& painter) {
     constexpr float kWidth = 700.0f;
     constexpr float kHeight = 64.0f;

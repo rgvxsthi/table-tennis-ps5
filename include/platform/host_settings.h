@@ -21,7 +21,7 @@ typedef enum hostSetting {
     HOST_SETTING_HD_MOVIES,         /* 0 off, 1 on; from the next start of a movie on */
     HOST_SETTING_VIBRATION,         /* 0 off, 1 as in the original, 2 fine */
     HOST_SETTING_LIGHT_BAR,         /* 0 off, 1 on */
-    HOST_SETTING_PAD_SPEAKER,       /* volume of the controller's speaker: 0 off, 1 low, 2 medium, 3 high */
+    HOST_SETTING_PAD_SPEAKER,       /* volume of the controller's speaker: 0 off, 1 low, 2 medium, 3 high, 4 full */
     HOST_SETTING_SHOW_SPEED,        /* pictures per second in a corner: 0 off, 1 on */
     HOST_SETTING_MERGE_DRAWS,       /* not in the menu. Calls with the same state become one: 0 off, 1 on, 2 in turns, 3 always */
     HOST_SETTING_FAST_CLEARS,       /* not in the menu. Clears wait and are drawn: 0 off, 1 on, 2 in turns */

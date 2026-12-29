@@ -38,7 +38,7 @@ constexpr Setting kSettings[HOST_SETTING_COUNT] = {
     {"hd_movies", 2, 0},
     {"vibration", 3, TT_PLATFORM_PS5 ? 2 : 1},
     {"light_bar", 2, 1},
-    {"pad_speaker", 4, 2},
+    {"pad_speaker", 5, 2},
     {"show_speed", 2, 0},
     {"merge_draws", 4, 1},
     {"fast_clears", 3, TT_PLATFORM_PS5 ? 1 : 0},     // what they save was only measured there

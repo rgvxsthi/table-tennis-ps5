@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <utility>
 
 namespace padLogic {
@@ -48,7 +49,7 @@ constexpr float kHeartSoundPeriod = 0.894f, kHeartSoundStart = 0.15f;
 constexpr float kMotorLevel = 0.5f;
 constexpr float kMotorLowFrequency = 70.0f, kMotorHighFrequency = 160.0f;
 // The speaker. The sounds are the game's own ones, and these are their volumes.
-constexpr float kSpeakerVolumes[] = {0.0f, 0.25f, 0.5f, 1.0f};     // off, low, medium, high
+constexpr float kSpeakerVolumes[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};     // off, low, medium, high, full
 // Without them the paddle reaches 0.18 to 0.3 in its loudest 50 ms, the umpire 0.15 to 0.3, the long rally 0.09, the meter 0.05 to
 // 0.08, the net 0.12 to 0.2, and the two of the stance only 0.03 and 0.01. The hit is meant to stay the clearest.
 constexpr float kHitSoundVolume = 1.0f, kRallySoundVolume = 1.0f, kMeterSoundVolume = 2.0f, kStanceSoundVolume = 5.0f;
@@ -439,10 +440,10 @@ private:
     uint32_t              m_gapCount = 0;
 };
 
-/** Of HOST_SETTING_PAD_SPEAKER. A setting with only two values has off and medium. */
-inline float GetSpeakerVolume(int value, int valueCount) {
-    constexpr int kMedium = 2, kHigh = 3;
-    return tuning::kSpeakerVolumes[value <= 0 ? 0 : valueCount == 2 ? kMedium : std::min(value, kHigh)];
+/** Of HOST_SETTING_PAD_SPEAKER. */
+inline float GetSpeakerVolume(int value) {
+    constexpr int kFull = static_cast<int>(std::size(tuning::kSpeakerVolumes)) - 1;
+    return tuning::kSpeakerVolumes[std::clamp(value, 0, kFull)];
 }
 
 /** Adds overtones to a deep sound. The ear takes them for the deep tone itself, also when that one is missing. */
