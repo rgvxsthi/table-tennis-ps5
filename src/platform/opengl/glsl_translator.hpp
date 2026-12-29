@@ -19,6 +19,12 @@ namespace opengl {
 constexpr uint32_t kVertexConstantsBinding = 0, kPixelConstantsBinding = 1, kSharedConstantsBinding = 2;
 constexpr uint32_t kIndexedVerticesUnit = 32;       // of texture buffers: 8, by usage index of the position
 
+/**
+ * The crowd's vertex shader has the matrix that puts a spectator on his seat in these four registers, and the game changes
+ * nothing else between two spectators. In GLSL they are four inputs from m_placeInput on, so that one call can draw all.
+ */
+constexpr uint32_t kPlaceRegister = 32;
+
 /** The uniform block SharedConstants, in the layout std140. */
 struct SharedConstants {
     struct IndexedVertices {
@@ -52,6 +58,7 @@ struct GlslShader {
     uint32_t             m_indexedVertices;             // that it reads: a bit for each usage index
     std::vector<uint8_t> m_inputs;      // of a vertex shader: by location, the number in USAGE_LOCATIONS of XenosRecomp
     uint32_t             m_constantCount;               // it reads none behind these; the console has 256
+    int                  m_placeInput;  // of the crowd's vertex shader: see kPlaceRegister. -1: of any other shader
 };
 
 /** Throws std::runtime_error if the shader has something that is not known. */

@@ -215,6 +215,13 @@ public:
                 indexedVertices |= 1u << i;
             }
         }
+        int placeInput = -1;
+        if (m_readsPlace) {
+            placeInput = static_cast<int>(m_inputs.size());
+            for (int i = 0; i < 4; ++i) {
+                m_declarations += "layout(location = " + std::to_string(placeInput + i) + ") in vec4 iPlace" + std::to_string(i) + ";\n";
+            }
+        }
         head += kSecondCommonText + m_declarations;
         std::vector<GlslShader::Sampler> samplers;
         for (const auto& [slot, kind] : m_samplers) {
@@ -223,7 +230,7 @@ public:
             samplers.push_back({static_cast<uint8_t>(slot), kind == "2D"   ? SamplerKind::k2D
                                                             : kind == "3D" ? SamplerKind::k3D : SamplerKind::kCube});
         }
-        return {head + "void main()\n" + m_out, samplers, indexedVertices, m_inputs, m_constantCount};
+        return {head + "void main()\n" + m_out, samplers, indexedVertices, m_inputs, m_constantCount, placeInput};
     }
 
 private:
@@ -506,6 +513,10 @@ private:
         const std::string first = std::to_string(constant.m_first);
         if (index.m_text.find_first_not_of("0123456789") == std::string::npos) {
             UseConstants(constant.m_first + std::atoi(index.m_text.c_str()) + 1);
+            if (!m_isPixelShader && constant.m_first == kPlaceRegister && std::atoi(index.m_text.c_str()) < 4) {
+                m_readsPlace = true;
+                return {"iPlace" + index.m_text, 'f', 4};
+            }
             return {"g_Constants[" + first + " + " + index.m_text + "]", 'f', 4};
         }
         return {"constantAt(" + first + ", " + index.m_text + ", " + std::to_string(constant.m_count) + ")", 'f', 4};
@@ -762,6 +773,7 @@ private:
     std::set<std::pair<int, std::string>>        m_samplers;      // slot and kind
     std::vector<uint8_t>                         m_inputs;
     uint32_t                                     m_constantCount = 1;
+    bool                                         m_readsPlace = false;
     std::vector<Token>                           m_tokens;
     size_t                                       m_at = 0;
     std::string                                  m_declarations, m_start, m_out;

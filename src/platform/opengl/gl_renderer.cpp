@@ -15,6 +15,7 @@
 #include "platform/opengl/gl_objects.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -45,6 +46,7 @@ namespace {
 constexpr size_t kBlockSize = 32 << 20;
 constexpr size_t kAlignment = 256;          // no driver asks for more
 constexpr uint32_t kStreamCount = 16;
+constexpr uint32_t kPlaceStream = 15;       // the game has only one or two streams at a time
 
 /** Memory that the graphics chip reads while the game goes on writing behind it. */
 struct Block {
@@ -137,7 +139,10 @@ struct LastDraw {
     Upload                         m_streams[kStreamCount];
     uint32_t                       m_strides[kStreamCount];
     int32_t                        m_firstVertex;       // so far into the block do the streams begin that OpenGL has
+    std::vector<uint8_t>           m_vertexConstants;   // that the shader reads, if it has a m_placeInput
 };
+
+using Place = std::array<float, 16>;    // what the game has in the registers from kPlaceRegister on
 
 /**
  * Drawing calls that OpenGL has not got yet. Everything else is set already. Half of the game's calls need the same state as
@@ -153,6 +158,7 @@ struct PendingDraw {
     bool                  m_isWaiting;
     std::vector<Strips>   m_strips;                     // from hostRenderer_DrawIndexed
     int32_t               m_lowest, m_highest;          // vertices of them
+    std::vector<Place>    m_places;                     // if the shader has a m_placeInput: the same strips at each of them
 
     // From hostRenderer_DrawVertices. The game writes the vertices of the last call after it.
     uint32_t              m_primitiveType, m_first, m_count, m_stride;    // of the last call
@@ -360,6 +366,7 @@ void Prepare() {
     ChoosePictureSize();
     glCreateVertexArrays(1, &s_state.m_vertexArray);
     glBindVertexArray(s_state.m_vertexArray);
+    glVertexBindingDivisor(kPlaceStream, 1);
     glCreateFramebuffers(1, &s_state.m_copyFramebuffer);
     glCreateSamplers(1, &s_state.m_linearSampler);
     glSamplerParameteri(s_state.m_linearSampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -770,6 +777,12 @@ void SetInputs(const hostDrawState& state, const Program& program, SharedConstan
         glVertexAttribBinding(location, element.m_stream);
         enabled |= 1u << location;
     }
+    for (uint32_t i = 0; program.m_pVertex->m_placeInput >= 0 && i < 4; ++i) {
+        const GLuint location = static_cast<GLuint>(program.m_pVertex->m_placeInput) + i;
+        glVertexAttribFormat(location, 4, GL_FLOAT, GL_FALSE, i * sizeof(float[4]));
+        glVertexAttribBinding(location, kPlaceStream);
+        enabled |= 1u << location;
+    }
     for (uint32_t changed = enabled ^ s_enabled; changed != 0; changed &= changed - 1) {
         const GLuint location = static_cast<GLuint>(__builtin_ctz(changed));
         (enabled >> location & 1) != 0 ? glEnableVertexAttribArray(location) : glDisableVertexAttribArray(location);
@@ -1076,6 +1089,27 @@ void ForgetOldConstants(const hostDrawState& state) {
     s_state.m_pixelConstants.m_isOld |= state.m_hasNewPixelConstants;
 }
 
+const Place& GetPlace(const hostDrawState& state) {
+    return *static_cast<const Place*>(static_cast<const void*>(state.m_pVertexConstants[kPlaceRegister]));
+}
+
+void BindPlaces(const Place* pPlaces, size_t count) {
+    const Upload places = UploadBytes(pPlaces, count * sizeof(Place));
+    glBindVertexBuffer(kPlaceStream, places.m_buffer, places.m_offset, sizeof(Place));
+}
+
+/** Whether the game has sent other vertex constants than those of the last call. The place of a spectator does not count. */
+bool HasOtherVertexConstants(const hostDrawState& state) {
+    const std::vector<uint8_t>& last = s_state.m_last.m_vertexConstants;
+    if (!s_state.m_vertexConstants.m_isOld || last.empty()) {
+        return s_state.m_vertexConstants.m_isOld;
+    }
+    constexpr size_t kPlace = kPlaceRegister * sizeof(float[4]);
+    constexpr size_t kBehind = kPlace + sizeof(Place);
+    const uint8_t* const pNew = static_cast<const uint8_t*>(static_cast<const void*>(state.m_pVertexConstants));
+    return std::memcmp(pNew, last.data(), kPlace) != 0 || std::memcmp(pNew + kBehind, &last[kBehind], last.size() - kBehind) != 0;
+}
+
 /**
  * Whether PrepareToDraw would set everything as it is, but for the vertices. So the calls differ in nothing that the shaders
  * read. Clears and resolves finish the calls that wait. After a fence, or when the game says that it has written to them,
@@ -1083,9 +1117,8 @@ void ForgetOldConstants(const hostDrawState& state) {
  */
 bool NeedsSameState(const hostDrawState& state) {
     const LastDraw& last = s_state.m_last;
-    if (!s_state.m_mergesDraws || s_state.m_vertexConstants.m_isOld || s_state.m_pixelConstants.m_isOld ||
-        state.m_vertexShader != last.m_vertexShader ||
-        state.m_pixelShader != last.m_pixelShader || state.m_booleans != last.m_booleans ||
+    if (!s_state.m_mergesDraws || s_state.m_pixelConstants.m_isOld || state.m_vertexShader != last.m_vertexShader ||
+        HasOtherVertexConstants(state) || state.m_pixelShader != last.m_pixelShader || state.m_booleans != last.m_booleans ||
         state.m_vertexElementCount != last.m_elements.size() ||
         std::memcmp(&state.m_viewport, &last.m_viewport, sizeof(last.m_viewport)) != 0 ||
         std::memcmp(state.m_pRenderStates, last.m_renderStates, sizeof(last.m_renderStates)) != 0 ||
@@ -1177,6 +1210,14 @@ bool PrepareToDraw(const hostDrawState& state, bool hasOwnVertices) {
     };
     bindConstants(kVertexConstantsBinding, s_state.m_vertexConstants, state.m_pVertexConstants,
                   program.m_pVertex->m_constantCount);
+    s_state.m_last.m_vertexConstants.clear();
+    if (program.m_pVertex->m_placeInput >= 0 && !hasOwnVertices) {
+        const uint8_t* const pConstants = static_cast<const uint8_t*>(static_cast<const void*>(state.m_pVertexConstants));
+        s_state.m_last.m_vertexConstants.assign(pConstants, pConstants + program.m_pVertex->m_constantCount * sizeof(float[4]));
+    }
+    if (program.m_pVertex->m_placeInput >= 0) {
+        BindPlaces(&GetPlace(state), 1);
+    }
     bindConstants(kPixelConstantsBinding, s_state.m_pixelConstants, state.m_pPixelConstants,
                   program.m_pixelConstantCount);
     bind(kSharedConstantsBinding, UploadBytes(&constants, sizeof(constants)), sizeof(constants));
@@ -1277,10 +1318,16 @@ std::vector<Index> SplitStrips(const Index* pIndices, uint32_t count, bool isTri
     return list;
 }
 
-void DrawElements(GLenum type, uint32_t count, bool isLong, const Upload& indices, int32_t baseVertex) {
+void DrawElements(GLenum type, uint32_t count, bool isLong, const Upload& indices, int32_t baseVertex, size_t placeCount = 1) {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices.m_buffer);
-    glDrawElementsBaseVertex(type, static_cast<GLsizei>(count), isLong ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT,
-                             reinterpret_cast<const void*>(indices.m_offset), baseVertex);
+    const GLenum kind = isLong ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
+    const void* const pFirst = reinterpret_cast<const void*>(indices.m_offset);
+    if (placeCount == 1) {
+        glDrawElementsBaseVertex(type, static_cast<GLsizei>(count), kind, pFirst, baseVertex);
+    } else {
+        glDrawElementsInstancedBaseVertex(type, static_cast<GLsizei>(count), kind, pFirst, static_cast<GLsizei>(placeCount),
+                                          baseVertex);
+    }
 }
 
 template <typename Index>
@@ -1327,10 +1374,10 @@ const StripList& GetStripList(uint32_t address, uint32_t count, bool isTriangles
     return kept;
 }
 
-void DrawList(GLenum type, bool isLong, const StripList& list, int32_t baseVertex) {
+void DrawList(GLenum type, bool isLong, const StripList& list, int32_t baseVertex, size_t placeCount = 1) {
     const Upload indices = list.m_buffer != 0 ? Upload{list.m_buffer, 0, nullptr}
                                               : UploadBytes(list.m_list.data(), list.m_list.size());
-    DrawElements(type, list.m_count, isLong, indices, baseVertex);
+    DrawElements(type, list.m_count, isLong, indices, baseVertex, placeCount);
 }
 
 /** Together with the calls before it, if it needs the same state. */
@@ -1340,8 +1387,19 @@ void DrawTriangleStrips(const hostDrawState& state, const StripList& list, int32
     constexpr int32_t kMostVertices = 0xFFFF;
     constexpr int64_t kMostUnusedBytes = 512 << 10;
     PendingDraw& draw = s_state.m_pending;
+    const GlslShader* const pVertexShader = GetProgram(state.m_vertexShader, state.m_pixelShader).m_pVertex;
+    const bool hasPlace = pVertexShader != nullptr && pVertexShader->m_placeInput >= 0;
     const auto add = [&](int32_t firstVertex) {
         firstVertex += baseVertex;
+        if (hasPlace) {
+            if (!draw.m_strips.empty() && (draw.m_strips[0].m_pList != &list || draw.m_strips[0].m_firstVertex != firstVertex)) {
+                return false;
+            }
+            draw.m_places.push_back(GetPlace(state));
+            if (!draw.m_strips.empty()) {
+                return true;
+            }
+        }
         const int32_t lowest = std::min(draw.m_lowest, firstVertex + static_cast<int32_t>(list.m_lowest));
         const int32_t highest = std::max(draw.m_highest, firstVertex + static_cast<int32_t>(list.m_highest));
         if (!draw.m_strips.empty()) {
@@ -1368,6 +1426,7 @@ void DrawTriangleStrips(const hostDrawState& state, const StripList& list, int32
     FinishPendingDraw();
     if (PrepareToDraw(state, false) && list.m_count != 0) {
         draw.m_strips.clear();
+        draw.m_places.clear();
         draw.m_lowest = INT32_MAX;
         draw.m_highest = INT32_MIN;
         draw.m_isWaiting = add(s_state.m_last.m_firstVertex);
@@ -1409,7 +1468,10 @@ void AddTriangles(PendingDraw& draw) {
 void FinishStrips(const PendingDraw& draw) {
     const PendingDraw::Strips& first = draw.m_strips[0];
     if (draw.m_strips.size() == 1) {
-        DrawList(GL_TRIANGLES, false, *first.m_pList, first.m_firstVertex);
+        if (draw.m_places.size() > 1) {
+            BindPlaces(draw.m_places.data(), draw.m_places.size());
+        }
+        DrawList(GL_TRIANGLES, false, *first.m_pList, first.m_firstVertex, std::max<size_t>(draw.m_places.size(), 1));
         return;
     }
     uint32_t count = 0;
