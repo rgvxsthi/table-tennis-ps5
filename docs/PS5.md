@@ -125,7 +125,7 @@ The app writes these, always to the internal storage:
 |Touch pad, pressed|BACK|change the camera|
 |R3 held, directional pad to the left|the same|settings of this port, see below|
 
-The settings are a small menu over the game, which goes on behind it. A line at the top says how to open it, from the start until ten seconds after the first button. Up and down choose a line, left and right change it at once, and Circle or the same two buttons close it. They are kept in `saved/port_settings.txt`.
+The settings are a small menu over the game, which goes on behind it. A line at the top says how to open it, from the title screen until ten seconds after the first button. Up and down choose a line, left and right change it at once, and Circle or the same two buttons close it. They are kept in `saved/port_settings.txt`.
 
 ## Build
 
