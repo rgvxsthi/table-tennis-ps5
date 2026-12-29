@@ -54,7 +54,7 @@ The app writes these, always to the internal storage:
 
 ## Install
 
-1. Convert the files of the disc on Linux, with the program `convert_archives` ([README](../README.md#linux)). The converted files for Linux are also those for the PlayStation 5.
+1. Convert the files of the disc on Linux, with the program `convert_archives` ([README](DECOMPILATION.md#linux)). The converted files for Linux are also those for the PlayStation 5.
 2. Copy `game` and `converted` to the console as shown above, for instance with FTP, or to a USB drive.
 3. Build the app, see below, and copy the folder `PPSA99706` to `/data/homebrew/`.
 4. Register it with your homebrew loader or package tool, and start it from the home screen.
@@ -96,7 +96,7 @@ sh tools/ps5/build.sh                    # the app: build_ps5/PPSA99706
 
 The app has the icon of the template. For another one, put your own `icon0.png` into `sce_sys`. Pictures and music from the game do not belong into this repository or into an app that you give away.
 
-**License.** The code here is under the terms in the [README](../README.md#legal), but the three tools above are under the GPL version 3 and parts of them get into the app. Give a built app away only under the terms of the GPL, with its source.
+**License.** The code here is under the terms in the [README](DECOMPILATION.md#legal), but the three tools above are under the GPL version 3 and parts of them get into the app. Give a built app away only under the terms of the GPL, with its source.
 
 ## How it differs from the desktop
 
