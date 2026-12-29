@@ -37,6 +37,12 @@ typedef struct hostMenuLine {
 /** What is to be drawn now, and how many lines. 0: the menu is closed. Any thread. */
 int  hostMenu_GetLines(hostMenuLine lines[HOST_SETTING_COUNT]);
 
+/**
+ * Once for each picture: whether to say how the menu is opened. From the start of the program until some seconds after the first
+ * button, or until the menu has been opened.
+ */
+bool hostMenu_ShowsHint(void);
+
 #ifdef __cplusplus
 }
 #endif

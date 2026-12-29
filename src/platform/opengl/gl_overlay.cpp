@@ -262,6 +262,20 @@ void AddMenu(Painter& painter, const hostMenuLine* lines, int count) {
     AddHint(painter, x, middle, TT_PLATFORM_PS5 ? "@" : "B", "Close");
 }
 
+/** At the start of the program, in the middle at the top. */
+void AddMenuHint(Painter& painter) {
+    constexpr float kWidth = 700.0f;
+    constexpr float kHeight = 64.0f;
+    constexpr float kSize = 17.0f;
+    const float left = (painter.GetWidth() - kWidth) / 2;
+    const float top = painter.GetHeight() * kSafeBorder;
+    const float middle = top + kHeight / 2;
+    painter.AddBox(left, top, kWidth, kHeight, 20.0f, kPanel);
+    painter.AddText(left + 32.0f, middle + kSize / 2, kSize, "Hold", kGrey);
+    const float x = AddHint(painter, left + 32.0f + Painter::MeasureText(kSize, "Hold") + 12.0f, middle, "R3", "and press");
+    AddHint(painter, x - 14.0f, middle, "<", "on the D-pad for settings");
+}
+
 // ── The speed ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Pictures per second, a new number twice a second. To be called for each picture. */
@@ -310,6 +324,9 @@ void DrawOverlay(int width, int height, GLuint vertexArray) {
     }
     if (count != 0) {
         AddMenu(painter, lines, count);
+    }
+    if (hostMenu_ShowsHint()) {
+        AddMenuHint(painter);
     }
     const std::vector<Vertex>& vertices = painter.GetVertices();
     if (vertices.empty()) {

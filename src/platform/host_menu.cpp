@@ -54,6 +54,7 @@ uint32_t s_owner;       // the user who has opened the menu
 // The thread that draws reads them.
 std::atomic<bool> s_isOpen;
 std::atomic<int> s_chosen;
+std::atomic<bool> s_hasButton;      // somebody has pressed one since the start
 
 uint32_t GetDown(const XINPUT_GAMEPAD& pad) {
     constexpr uint8_t kThreshold = 0x20;
@@ -94,6 +95,9 @@ void hostMenu_FilterPad(uint32_t user, XINPUT_GAMEPAD* pad) {
     Player& player = s_players[user];
     const uint32_t down = GetDown(*pad);
     const uint32_t pressed = down & ~std::exchange(player.m_down, down);
+    if (pressed != 0) {
+        s_hasButton = true;
+    }
     const bool isSwitch = (down & XINPUT_GAMEPAD_RIGHT_THUMB) != 0 && (pressed & XINPUT_GAMEPAD_DPAD_LEFT) != 0;
     if (!s_isOpen) {
         if (isSwitch) {
@@ -134,6 +138,16 @@ int hostMenu_GetLines(hostMenuLine lines[HOST_SETTING_COUNT]) {
         }
     }
     return count;
+}
+
+bool hostMenu_ShowsHint() {
+    static int s_picturesLeft = 600;
+    if (s_isOpen) {
+        s_picturesLeft = 0;
+    } else if (s_hasButton && s_picturesLeft > 0) {
+        --s_picturesLeft;
+    }
+    return s_picturesLeft > 0;
 }
 
 #endif
