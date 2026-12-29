@@ -9,10 +9,10 @@ Nothing of the game is in the app. You need your own copy of the Xbox 360 disc.
 |Works|Not finished|
 |-|-|
 |Menus, movies, music and sound, whole matches|The picture falls below 60 per second in some slow-motion shots and replays|
-|Mostly 57 to 60 pictures per second in matches, at 3840x2160 with smooth edges and HD textures|Menus with videos are slower, and with HD videos much slower (9 were measured). A change for that is in, but not tried on the console|
-|Saved games, settings and the menu for them|Slight glitches on the hands during fast shots|
-|DualSense with vibration, light and up to four controllers; its speaker plays the player's own hits, the net, the focus meter, the umpire, the serve stance, and a heartbeat at match point|Two players on one console, and playing online: tried on Linux only|
-|The game in the internal storage or on a USB drive|The installer: tried on Linux only|
+|Mostly 57 to 60 pictures per second in matches, at 3840x2160 with smooth edges and HD textures|Slight glitches on the hands during fast shots|
+|60 pictures per second in the menus and movies, also with HD videos; saved games, settings and the menu for them|Two players on one console, and playing online: tried on Linux only|
+|DualSense with vibration, light and up to four controllers; its speaker plays the player's own hits, the net, the focus meter, the umpire, the serve stance, and a heartbeat at match point|The installer: tried on Linux only|
+|The game in the internal storage or on a USB drive||
 
 The motion blur of the players is off at first. It can be switched on, but with fewer than 60 pictures per second it leaves long trails.
 

@@ -21,8 +21,8 @@ This is not an emulator. The project [OZORDI/tt-decomp](https://github.com/OZORD
 |Picture|✅ 720p, 1080p, 1440p or 4K, with smooth edges and FSR 1|
 |Settings menu over the game|✅ works, see [below](#settings)|
 |DualSense extras|✅ fine vibration, light bar, sounds in the controller|
-|HD textures|✅ work; you [make them yourself](docs/HD.md)|
-|Menus with videos|🟡 slower than 60, and very slow with HD videos; a fix is in, but not tried on the console yet|
+|Menus|✅ 60 pictures per second, also with HD videos|
+|HD textures and HD videos|✅ work; you [make them yourself](docs/HD.md)|
 |Hands of the players|🟡 slight glitches during fast shots|
 |Installer in the app, online play, two players on one console|🧪 work on Linux, not tried on a PS5|
 
