@@ -51,11 +51,12 @@ std::string installer_FindInstalled(const InstallerSystem& system) {
         if (place.empty()) {
             continue;
         }
-        const char* pReason = "";
-        if (installer::GetInstallState(installer_GetPlace(place), true, &pReason) == installer::InstallState::kReady) {
+        std::string reason;
+        if (installer::GetInstallState(installer_GetPlace(place), true, &reason) == installer::InstallState::kReady) {
             return place;
         }
-        std::fprintf(stderr, "[installer] %s is not used: %s\n", place.c_str(), pReason);
+        std::fprintf(stderr, "[installer] %s is not used: %s\n", place.c_str(),
+                     reason.empty() ? "nothing is there" : reason.c_str());
     }
     return "";
 }

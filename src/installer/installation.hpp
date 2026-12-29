@@ -55,8 +55,9 @@ enum class InstallState {
     kNeedsShaders,      // everything but the shaders is there; no disc is needed
     kReady,
 };
-/** Fast: looks at the maps, not at every file. `hasShaders`: the shaders are there in another way. */
-InstallState GetInstallState(const InstallPlace& place, bool hasShaders, const char** pReason = nullptr);
+/** Fast: looks at the maps, not at every file. `hasShaders`: the shaders are there in another way. `pReason` gets what is wrong,
+ *  with the name of the file; it stays empty if nothing of the game is there. */
+InstallState GetInstallState(const InstallPlace& place, bool hasShaders, std::string* pReason = nullptr);
 
 enum class InstallStep { kArchives, kSounds, kMovies, kShaders, kFinish, kMods };
 struct InstallProgress {

@@ -25,17 +25,22 @@ constexpr size_t kWorkerStack = 4 << 20;
 constexpr double kMeasuredTime = 30.0;      // the time that is left comes from the speed of the last seconds
 constexpr double kLeastTime = 5.0;
 
+/** Rounded up, so that what is needed never looks as if it were there. */
 std::string FormatSize(uint64_t bytes) {
     char text[32];
-    std::snprintf(text, sizeof(text), "%.1f GB", static_cast<double>(bytes) / 1e9);
+    std::snprintf(text, sizeof(text), "%.1f GB", std::ceil(static_cast<double>(bytes) / 1e8) / 10.0);
     return text;
 }
 
-const char* GetReason(const installer::FoundGame& game) {
+std::string FormatFree(int64_t bytes) {
+    return FormatSize(static_cast<uint64_t>(bytes) / 100'000'000 * 100'000'000);
+}
+
+std::string GetReason(const installer::FoundGame& game) {
     switch (game.m_check.m_result) {
     case installer::CheckResult::kOtherGame:    return "this is another game";
     case installer::CheckResult::kOtherVersion: return "this is another edition; the one for the USA and Europe is needed";
-    case installer::CheckResult::kIncomplete:   return "it is damaged or not complete";
+    case installer::CheckResult::kIncomplete:   return "it is damaged or not complete: " + game.m_check.m_detail;
     default: return game.m_isImage ? "this is not an image of an Xbox 360 disc" : "there is no default.xex in it";
     }
 }
@@ -132,7 +137,26 @@ void InstallerPages::StartSearch() {
     });
 }
 
+/** The place that was used last comes first. */
+std::string InstallerPages::FindBroken() const {
+    std::vector<std::string> places = {m_choice.m_place};
+    for (const InstallerDrive& drive : m_system.m_drives) {
+        places.push_back(drive.m_folder + kFolderName);
+    }
+    for (const std::string& place : places) {
+        std::string reason;
+        if (!place.empty() && installer::GetInstallState(installer_GetPlace(place), true, &reason) != installer::InstallState::kReady
+            && !reason.empty()) {
+            const size_t folder = reason.find(place + "/");
+            reason.erase(std::min(folder, reason.size()), folder != std::string::npos ? place.size() + 1 : 0);
+            return "The game in " + place + " cannot be used: " + reason + ".";
+        }
+    }
+    return m_choice.m_place.empty() ? "" : "The game was in " + m_choice.m_place + ". If that is a USB drive, connect it.";
+}
+
 void InstallerPages::FinishSearch() {
+    m_broken = FindBroken();
     for (const installer::FoundGame& game : m_games) {
         m_usableCount += game.m_check.m_result == installer::CheckResult::kRight;
         std::fprintf(stderr, "[installer] %s: %s\n", game.m_path.c_str(),
@@ -195,7 +219,7 @@ void InstallerPages::ShowTargets() {
     }
 }
 
-void InstallerPages::StartInstallation() {
+void InstallerPages::StartInstallation(bool mayReplace) {
     Target& target = m_targets[m_target];
     const std::string drive = target.m_folder.substr(0, target.m_folder.size() - (sizeof(kFolderName) - 1));
     m_isDriveFull = false;
@@ -216,6 +240,10 @@ void InstallerPages::StartInstallation() {
     target.m_free = m_system.m_getFreeSpace(drive);
     if (target.m_free >= 0 && static_cast<uint64_t>(target.m_free) < target.m_missing) {
         Show(State::kNoRoom);
+        return;
+    }
+    if (!mayReplace && installer::GetUnconfirmedSize(installer_GetPlace(target.m_folder).m_archives) > installer::kMostUnconfirmed) {
+        Show(State::kAskReplace);
         return;
     }
     m_choice = {target.m_folder, m_games.front().m_path};
@@ -281,11 +309,13 @@ std::vector<std::string> InstallerPages::GetChoices() const {
     case State::kTargets:
         for (const Target& target : m_targets) {
             choices.push_back(target.m_name + ": needs " + FormatSize(target.m_missing)
-                              + (target.m_free >= 0 ? ", " + FormatSize(static_cast<uint64_t>(target.m_free)) + " free" : ""));
+                              + (target.m_free >= 0 ? ", " + FormatFree(target.m_free) + " free" : ""));
         }
         return choices;
     case State::kNoRoom:
         return {"Try again", "Choose another place"};
+    case State::kAskReplace:
+        return {"Keep them", "Replace them"};
     case State::kAskStop:
         return {"Go on", "Stop and close"};
     case State::kFailed:
@@ -322,6 +352,13 @@ void InstallerPages::Accept() {
             Show(State::kTargets, m_target);
         }
         break;
+    case State::kAskReplace:
+        if (m_selected == 0) {
+            Show(State::kTargets, m_target);
+        } else {
+            StartInstallation(true);
+        }
+        break;
     case State::kAskStop:
         if (m_selected == 0) {
             Show(State::kWorking);
@@ -349,7 +386,7 @@ void InstallerPages::Back() {
         Show(State::kAskStop);
     } else if (m_state == State::kAskStop) {
         Show(State::kWorking);
-    } else if (m_state == State::kNoRoom) {
+    } else if (m_state == State::kNoRoom || m_state == State::kAskReplace) {
         Show(State::kTargets, m_target);
     } else if (m_state == State::kTargets && m_usableCount > 1) {
         Show(State::kSources);
@@ -371,8 +408,11 @@ void InstallerPages::Press(InstallerKey key) {
 
 std::string InstallerPages::GetTimeLeft() const {
     const double time = m_times.back().first - m_times.front().first, done = m_times.back().second - m_times.front().second;
-    if (time < kLeastTime || done <= 0.0) {
+    if (time < kLeastTime) {
         return "";
+    }
+    if (done <= 0.0) {
+        return "still working";
     }
     const int minutes = static_cast<int>(std::ceil((1.0 - m_times.back().second) * time / done / 60.0));
     return minutes <= 1 ? "less than a minute left" : "about " + std::to_string(minutes) + " minutes left";
@@ -383,7 +423,7 @@ InstallerPage InstallerPages::GetPage() const {
     InstallerPage page;
     page.m_choices = GetChoices();
     page.m_selected = m_selected;
-    page.m_help = page.m_choices.empty() ? "" : accept + ": choose";
+    page.m_help = page.m_choices.empty() ? "" : "Up, down: select     " + accept + ": choose";
     std::vector<std::string>& lines = page.m_lines;
     switch (m_state) {
     case State::kSearching:
@@ -393,12 +433,12 @@ InstallerPage InstallerPages::GetPage() const {
     case State::kNotFound:
         page.m_title = "Your copy of the game was not found";
         lines = {"You need your own copy of the Xbox 360 disc: an image of it, a file that ends in .iso, or a folder with its files.",
-                 "Put it on a USB drive, or into " + m_system.m_drives.front().m_folder + ", not more than two folders deep."};
-        if (!m_choice.m_place.empty() && installer::GetInstallState(installer_GetPlace(m_choice.m_place), true)
-                                             == installer::InstallState::kNothing) {
-            lines.push_back("The game was in " + m_choice.m_place + ". If that is a USB drive, connect it.");
+                 "Put it on a USB drive, for example as \"Table Tennis.iso\", or into " + m_system.m_drives.front().m_folder
+                     + ". An image is too large for a drive with FAT32: use exFAT."};
+        if (!m_broken.empty()) {
+            lines.push_back(m_broken);
         }
-        for (size_t i = 0; i < std::min<size_t>(m_games.size(), 3); ++i) {
+        for (size_t i = 0; i < std::min<size_t>(m_games.size(), m_broken.empty() ? 3 : 1); ++i) {
             lines.push_back(m_games[i].m_path + ": " + GetReason(m_games[i]));
         }
         break;
@@ -412,17 +452,24 @@ InstallerPage InstallerPages::GetPage() const {
     case State::kTargets:
         page.m_title = "Where should the game be kept?";
         lines = {"The files of your copy are converted for this console, once. Your copy is not changed.",
+                 "It takes several minutes. Keep the console on and the drives connected.",
                  "From: " + m_games.front().m_path};
         page.m_help += m_usableCount > 1 ? "     " + back + ": back" : "";
         break;
     case State::kNoRoom: {
         const Target& target = m_targets[m_target];
         page.m_title = "There is not enough room";
-        lines = {target.m_name + " has " + FormatSize(static_cast<uint64_t>(target.m_free)) + " free, and "
+        lines = {target.m_name + " has " + FormatFree(target.m_free) + " free, and "
                      + FormatSize(target.m_missing) + " are needed.",
                  "Delete something there, or choose another place."};
         break;
     }
+    case State::kAskReplace:
+        page.m_title = "Replace the converted files?";
+        lines = {"There are converted files in " + m_targets[m_target].m_folder + " already, but they cannot be continued: store.log "
+                     "is missing, damaged or of another version.",
+                 "If you replace them, everything is converted again. Saved games stay."};
+        break;
     case State::kWorking: {
         const std::lock_guard<std::mutex> lock(m_lock);
         const std::string count = std::to_string(m_progress.m_count) + " of " + std::to_string(m_progress.m_total);
@@ -436,6 +483,7 @@ InstallerPage InstallerPages::GetPage() const {
         }
         lines.push_back(std::to_string(static_cast<int>(m_progress.m_done * 100.0)) + "%"
                         + (GetTimeLeft().empty() ? "" : ", " + GetTimeLeft()));
+        lines.push_back("Keep the console on and the drives connected.");
         page.m_help = back + ": stop";
         break;
     }

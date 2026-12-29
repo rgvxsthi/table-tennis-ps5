@@ -75,7 +75,7 @@ public:
     bool WantsToQuit() const { return m_wantsToQuit; }
 
 private:
-    enum class State { kSearching, kNotFound, kUnfinished, kSources, kTargets, kNoRoom, kWorking, kAskStop, kStopping, kFailed };
+    enum class State { kSearching, kNotFound, kUnfinished, kSources, kTargets, kNoRoom, kAskReplace, kWorking, kAskStop, kStopping, kFailed };
     struct Target {
         std::string m_folder, m_name;
         uint64_t    m_missing;      // bytes that have to be written
@@ -90,7 +90,9 @@ private:
     void StartSearch();
     void FinishSearch();
     void ShowTargets();
-    void StartInstallation();
+    /** `mayReplace`: the player has agreed that converted files that cannot be continued are lost. */
+    void StartInstallation(bool mayReplace = false);
+    std::string FindBroken() const;
     std::string GetTimeLeft() const;
 
     const InstallerSystem m_system;
@@ -99,6 +101,7 @@ private:
     size_t m_selected = 0;
     std::vector<installer::FoundGame> m_games;      // first those that can be used
     size_t m_usableCount = 0;
+    std::string m_broken;       // an installation that cannot be used, and why; "": there is none
     std::vector<Target> m_targets;
     size_t m_target = 0;
     std::string m_installed;

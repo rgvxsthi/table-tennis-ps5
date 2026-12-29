@@ -376,38 +376,48 @@ void CompileShaders(const std::vector<Buffer>& effects, const std::string& folde
     });
 }
 
-InstallState GetInstallState(const InstallPlace& place, bool hasShaders, const char** pReason) {
-    const auto because = [pReason](const char* pText, InstallState state) {
+InstallState GetInstallState(const InstallPlace& place, bool hasShaders, std::string* pReason) {
+    const auto because = [pReason](const std::string& text, InstallState state) {
         if (pReason != nullptr) {
-            *pReason = pText;
+            *pReason = text;
         }
         return state;
     };
-    bool isThere = true, isCurrent = true;
+    std::string missing, outdated;      // the first of each
+    bool hasAny = false;
     uint64_t end = 0;
     for (const char* const pName : kArchives) {
         const std::string map = place.m_archives + "/" + ToLower(pName) + ".map";
-        const bool exists = Exists(map);
-        isThere = isThere && exists;
-        isCurrent = isCurrent && (!exists || IsMapCurrent(map, &end));
+        if (!Exists(map)) {
+            missing = missing.empty() ? map : missing;
+        } else {
+            hasAny = true;
+            outdated = !IsMapCurrent(map, &end) && outdated.empty() ? map : outdated;
+        }
     }
-    const bool hasSounds = Exists(place.m_game + "/" + kSoundBanks);
+    const std::string sounds = place.m_game + "/" + kSoundBanks;
+    const bool hasSounds = Exists(sounds);
     std::error_code error;
     const uint64_t stored = fs::file_size(place.m_archives + "/store.bin", error);
     if (Exists(UnfinishedMark(place))) {
         return because("an installation was begun and not finished", InstallState::kUnfinished);
     }
-    if (isThere && (error || stored < end)) {
-        return because("store.bin is missing or too short", InstallState::kUnfinished);
+    if (missing.empty() && (error || stored < end)) {
+        return because(place.m_archives + "/store.bin is " + (error ? "missing" : "too short"), InstallState::kUnfinished);
     }
     if (place.m_movies.empty() && !HasMovies(place)) {
         return because("a movie is missing", InstallState::kUnfinished);
     }
-    if (!isCurrent) {
-        return because("a .map file is of another version", InstallState::kOutdated);
+    if (!outdated.empty()) {
+        return because(outdated + " is damaged or of another version of this program", InstallState::kOutdated);
     }
-    if (!isThere || !hasSounds) {
-        return because(isThere ? "the sounds are missing" : "a .map file is missing", InstallState::kNothing);
+    if (!missing.empty() || !hasSounds) {
+        return because(hasAny || hasSounds || !error ? (missing.empty() ? sounds : missing) + " is missing" : "", InstallState::kNothing);
+    }
+    try {
+        RpfArchive(OpenFile(sounds), sounds);       // throws if a part of it is not there
+    } catch (const Error& e) {
+        return because(e.what(), InstallState::kUnfinished);
     }
     return hasShaders || place.m_shaders.empty() || Exists(place.m_shaders + "/complete") ? InstallState::kReady : InstallState::kNeedsShaders;
 }

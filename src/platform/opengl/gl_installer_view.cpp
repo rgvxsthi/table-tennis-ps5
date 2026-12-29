@@ -89,7 +89,7 @@ struct Color {
 };
 constexpr Color kBackground = {0.05f, 0.07f, 0.10f};
 constexpr Color kBar = {0.14f, 0.19f, 0.26f};
-constexpr Color kAccent = {0.20f, 0.62f, 0.42f};
+constexpr Color kAccent = {0.13f, 0.45f, 0.30f};
 constexpr Color kWhite = {0.96f, 0.96f, 0.96f};
 constexpr Color kGray = {0.66f, 0.70f, 0.75f};
 
