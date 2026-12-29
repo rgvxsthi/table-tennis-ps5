@@ -4,8 +4,9 @@
 #     tools/assets/ffmpeg/build.sh macos|ios|ps5 [FOLDER]        default: build_ffmpeg/macos and so on
 #
 # The decoders of XMA play the sounds, on both systems. Those of Bink are only for the installer, which turns the movies into a
-# format that the system can play. Nothing else is in it: no encoder, no network, no program. It stays under the LGPL 2.1;
-# LICENSES/FFmpeg-LGPL-2.1.txt says how to exchange it. CMakeLists.txt uses the folder if it is there.
+# format that the system can play. The PlayStation 5 plays them with these decoders, and has one more for the setting "HD videos".
+# Nothing else is in it: no encoder, no network, no program. It stays under the LGPL 2.1; LICENSES/FFmpeg-LGPL-2.1.txt says how
+# to exchange it. CMakeLists.txt uses the folder if it is there.
 set -eu
 PATH=/usr/bin:/bin:$PATH       # its makefile needs the system's own rm
 
@@ -38,11 +39,13 @@ fi
 
 mkdir -p "$work/$kind"
 cd "$work/$kind"
+larger=
 if [ "$kind" = ps5 ]; then
     set -- --target-os=freebsd --arch=x86_64 --disable-x86asm --cc="$PS5_APP_TEMPLATE/tooling/prospero-clang18" \
         --ar=llvm-ar-18 --ranlib=llvm-ranlib-18 --nm=llvm-nm-18 --extra-cflags=-fPIC \
         --ld="$PS5_PAYLOAD_SDK/bin/prospero-lld" --extra-ldflags="-z defs -e main -L$PS5_PAYLOAD_SDK/target/lib" \
         --extra-libs="-lkernel -lSceLibcInternal"
+    larger="--enable-decoder=mpeg4 --enable-demuxer=mov"
 else
     flags="-target $target -isysroot $(xcrun --sdk $sdk --show-sdk-path)"
     set -- --target-os=darwin --arch=arm64 --cc="xcrun --sdk $sdk clang" --extra-cflags="$flags" --extra-ldflags="$flags"
@@ -50,7 +53,7 @@ fi
 "$source/configure" --prefix="$output" --enable-cross-compile "$@" \
     --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-network --disable-debug \
     --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample --enable-static --disable-shared --enable-pic \
-    --enable-decoder=xma1,xma2,bink,binkaudio_dct,binkaudio_rdft --enable-demuxer=bink --enable-protocol=file
+    --enable-decoder=xma1,xma2,bink,binkaudio_dct,binkaudio_rdft --enable-demuxer=bink --enable-protocol=file $larger
 make -j"$(getconf _NPROCESSORS_ONLN)" >/dev/null
 make install >/dev/null
 ls -l "$output/lib"

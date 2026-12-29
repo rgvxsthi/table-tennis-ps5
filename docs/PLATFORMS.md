@@ -130,7 +130,7 @@ The game's own engine, XACT, runs on every platform (`src/xdk/xact`). It reads t
 
 Voice chat is in `src/xam/xhv.cpp`, see [ONLINE.md](ONLINE.md).
 
-**License.** Homebrew's FFmpeg is built under the GPL. That is fine on the machine of a user. For a program that is given away, and for iOS, use `tools/assets/ffmpeg/build.sh`: it is under the LGPL and has only the decoders for XMA and Bink.
+**License.** Homebrew's FFmpeg is built under the GPL. That is fine on the machine of a user. For a program that is given away, and for iOS, use `tools/assets/ffmpeg/build.sh`: it is under the LGPL and has only the decoders for XMA and Bink, for the PlayStation 5 also that for MPEG-4 part 2.
 
 ## Player and saved games
 
