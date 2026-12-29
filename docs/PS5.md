@@ -10,7 +10,7 @@ Nothing of the game is in the app. You need your own copy of the Xbox 360 disc.
 |-|-|
 |Menus, movies, music and sound, whole matches|Matches run at 33 to 44 pictures per second, not at 60|
 |Saved games and settings, a screen with 3840x2160|More than 1280x720 for the picture itself, and smooth edges: built, but not tried on the console|
-|DualSense with vibration, up to four controllers; its speaker plays the player's own hits|Slight glitches on the hands during fast shots|
+|DualSense with vibration, up to four controllers; its speaker plays the player's own hits, the net, the focus meter, the umpire, the serve stance, and a heartbeat at match point|Slight glitches on the hands during fast shots|
 |The game in the internal storage or on a USB drive|The controller's fine vibration and light: not tested on the console|
 ||The installer was tried on Linux only, not on the console|
 
