@@ -387,10 +387,10 @@ bool IsSwitchedOn(hostSetting setting) {
     return value == 2 ? s_state.m_pictureCount / 600 % 2 != 0 : value != 0;
 }
 
-/** With motion blur or more lines it is not proven yet that the picture stays the same. Only 3 does it there. */
+/** With motion blur it is not proven yet that the picture stays the same. Only 3 does it there. */
 bool MergesDraws() {
-    const bool isProven = hostScene_ReplacesMotionBlur() && hostSettings_Get(HOST_SETTING_RESOLUTION) == 0;
-    return (isProven || hostSettings_Get(HOST_SETTING_MERGE_DRAWS) == 3) && IsSwitchedOn(HOST_SETTING_MERGE_DRAWS);
+    const bool isProven = hostScene_ReplacesMotionBlur() || hostSettings_Get(HOST_SETTING_MERGE_DRAWS) == 3;
+    return isProven && IsSwitchedOn(HOST_SETTING_MERGE_DRAWS);
 }
 
 void ChoosePictureSize();
