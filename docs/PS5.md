@@ -90,7 +90,7 @@ The app looks for a folder `tabletennis` with a finished installation: first whe
             assets/
                 assets.rpf.map
                 resource/
-            hd/                     only for the setting "HD textures", see tools/assets/README.md
+            hd/                     only for the setting "HD textures", see HD.md
                 index.bin
                 textures.bin
 

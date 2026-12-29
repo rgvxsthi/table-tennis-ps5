@@ -10,10 +10,15 @@
 
 #include "platform/host_menu.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <iterator>
+#include <string>
 #include <utility>
 
+#include "platform/app_files.hpp"
 #include "platform/host_input.h"
 
 namespace {
@@ -23,6 +28,7 @@ struct Line {
     bool        m_isShown;      // false: nothing has been built yet that asks for it on this platform
     const char* m_pName;
     const char* m_pValues[4];   // as many as hostSettings_GetValueCount
+    const char* m_pFile = nullptr;  // in the folder of the converted files: the line is only there with it
 };
 constexpr bool kIsPs5 = TT_PLATFORM_PS5;     // only its controllers have been done
 /** From top to bottom. */
@@ -31,7 +37,7 @@ constexpr Line kLines[] = {
     {HOST_SETTING_ANTI_ALIASING, true, "Edge smoothing", {"Off", "Fast", "Fine"}},
     {HOST_SETTING_SHARPENING, true, "Sharpness", {"Off", "Low", "High"}},
     {HOST_SETTING_UPSCALER, true, "Upscaling", {"Smooth", "Sharp (FSR)"}},
-    {HOST_SETTING_HD_TEXTURES, true, "HD textures", {"Off", "On"}},
+    {HOST_SETTING_HD_TEXTURES, true, "HD textures", {"Off", "On"}, "/hd/index.bin"},
     {HOST_SETTING_MOTION_BLUR, true, "Motion blur", {"Off", "On"}},
     {HOST_SETTING_VIBRATION, kIsPs5, "Vibration", {"Off", "Original", "Fine"}},
     {HOST_SETTING_LIGHT_BAR, kIsPs5, "Light bar", {"Off", "On"}},
@@ -54,6 +60,7 @@ uint32_t s_owner;       // the user who has opened the menu
 // The thread that draws reads them.
 std::atomic<bool> s_isOpen;
 std::atomic<int> s_chosen;
+std::atomic<bool> s_isMissing[kLineCount];     // its file, when the menu was opened
 std::atomic<bool> s_hasButton;      // somebody has pressed one since the start
 
 uint32_t GetDown(const XINPUT_GAMEPAD& pad) {
@@ -62,12 +69,27 @@ uint32_t GetDown(const XINPUT_GAMEPAD& pad) {
            (pad.bRightTrigger >= kThreshold ? kRightTrigger : 0);
 }
 
+bool IsShown(int line) { return kLines[line].m_isShown && !s_isMissing[line]; }
+
+void LookForFiles() {
+    for (int i = 0; i < kLineCount; ++i) {
+        if (kLines[i].m_pFile != nullptr) {
+            const std::string path = std::string(appFiles_GetConvertedFolder()) + kLines[i].m_pFile;
+            const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+            s_isMissing[i] = file < 0;
+            if (file >= 0) {
+                close(file);
+            }
+        }
+    }
+}
+
 /** step: -1 or 1. The last line is followed by the first one. */
 void Choose(int step) {
     int line = s_chosen;
     do {
         line = (line + step + kLineCount) % kLineCount;
-    } while (!kLines[line].m_isShown);
+    } while (!IsShown(line));
     s_chosen = line;
 }
 
@@ -101,7 +123,8 @@ void hostMenu_FilterPad(uint32_t user, XINPUT_GAMEPAD* pad) {
     const bool isSwitch = (down & XINPUT_GAMEPAD_RIGHT_THUMB) != 0 && (pressed & XINPUT_GAMEPAD_DPAD_LEFT) != 0;
     if (!s_isOpen) {
         if (isSwitch) {
-            if (!kLines[s_chosen].m_isShown) {
+            LookForFiles();
+            if (!IsShown(s_chosen)) {
                 Choose(1);
             }
             s_isOpen = true;
@@ -133,7 +156,7 @@ int hostMenu_GetLines(hostMenuLine lines[HOST_SETTING_COUNT]) {
     int count = 0;
     for (int i = 0; s_isOpen && i < kLineCount; ++i) {
         const Line& line = kLines[i];
-        if (line.m_isShown) {
+        if (IsShown(i)) {
             lines[count++] = {line.m_pName, line.m_pValues[hostSettings_Get(line.m_setting)], i == s_chosen};
         }
     }

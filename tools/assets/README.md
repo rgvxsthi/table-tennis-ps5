@@ -41,13 +41,13 @@ The conversion of a file also stops when it finds objects that no rule leads to,
 
 ## Larger textures (HD textures)
 
-`hd_textures.py` makes the pack for the setting "HD textures" of the hosts with OpenGL (Linux, PlayStation 5). It enlarges the pictures of the game with a small neural network on your own computer; nothing is sent anywhere. All of it is about 2.7 GB and takes about 45 minutes on a Mac with an M processor; the console needs up to 1.5 GB of its memory for the textures of a match. **A finished pack is made of the pictures of the game, which belong to their owner, so it must not be shared.** The tool and the model may be.
+**[docs/HD.md](../../docs/HD.md) is the guide for players.** `hd_textures.py` makes the pack for the setting "HD textures" of the hosts with OpenGL (Linux, PlayStation 5). It enlarges the pictures of the game with a small neural network on your own computer; nothing is sent anywhere. All of it is about 2.7 GB and takes about 45 minutes on a Mac with an M processor; the console needs up to 1.5 GB of its memory for the textures of a match. **A finished pack is made of the pictures of the game, which belong to their owner, so it must not be shared.** The tool and the model may be.
 
 1. Python 3.11 or later with `numpy`, `torch` and `spandrel`, best in an environment of its own: `python3 -m venv hd && hd/bin/pip install numpy torch spandrel`
 2. `hd/bin/python -m tools.assets.hd_textures --list` shows what there is to do.
 3. `hd/bin/python -m tools.assets.hd_textures` makes `converted/assets/hd/`. It says how long it still takes, can be stopped with Ctrl+C and goes on where it was. Words choose files by a part of their path, such as `characters table level/brazil flash`.
 4. For the console copy `index.bin` and `textures.bin` to `converted/assets/hd/` there.
-5. Switch the setting on. Without a pack it does nothing.
+5. Switch the setting on. The menu has it only if the pack is there.
 
 What is done with which texture is in the function `recipe`. After a change there the tool makes only the changed ones again. `--view FOLDER` writes the pictures before and after as `.png`; it also needs `pillow`.
 

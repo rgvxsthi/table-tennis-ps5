@@ -58,6 +58,7 @@ compile_commands.json
 
 # Made from the files of the game on each user's own machine (docs/apple/SHADERS.md, tools/assets): never to be committed
 /converted
+/hd
 /shaders
 /build_xenos
 
@@ -91,6 +92,7 @@ compile_commands.json
 !/docs/LINKING.md
 !/docs/ONLINE.md
 !/docs/PLATFORMS.md
+!/docs/HD.md
 !/docs/PS5.md
 !/docs/apple/
 
