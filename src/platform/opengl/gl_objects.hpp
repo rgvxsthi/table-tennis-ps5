@@ -94,6 +94,10 @@ const Texture* GetTexture(D3DResource* pResource);
 bool           IsUnchanged(D3DResource* pResource);
 /** For a resolve. */
 const Texture* GetTargetTexture(D3DResource* pResource);
+/** Once for each picture, after its last drawing call. */
+void           UpdateTextures();
+/** To the log: what the copies since the last time took. */
+void           PrintTextureTimes();
 /** With glTextureStorage2D. False if there is no memory; then the next picture gets fewer lines. */
 bool           CreateStorage(GLuint texture, GLsizei levels, GLenum format, GLsizei width, GLsizei height);
 /** The whole first level, for the same picture in another size. scale: pixels of the first one for each of the second. */

@@ -4,7 +4,8 @@
  *
  * Not part of the original game. A texture of the game is a description with the bit fields of the console and memory that
  * the converter (src/installer) has put in rows and in the byte order of the host. The first use copies it to a texture of
- * OpenGL, which stays until the game writes to the memory or gives it to another resource.
+ * OpenGL, which stays until the game writes to the memory or gives it to another resource. For a movie that is every picture,
+ * and a new texture is slow on the PS5, so the next one of the same size takes the place of one that is gone.
  */
 #include "platform/platform.h"
 
@@ -13,6 +14,7 @@
 #include "platform/opengl/gl_objects.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -59,8 +61,22 @@ const Format kFormats[] = {
     {0x3B, GL_COMPRESSED_RED_RGTC1, 0, 0, {0, 1, 2, 3}},
 };
 
+/** A texture that nothing draws with any more. */
+struct Spare {
+    GLuint   m_name;
+    GLenum   m_format;
+    uint32_t m_width, m_height;
+    uint32_t m_picture;         // since when
+};
+constexpr uint32_t kSpareWait = 3;      // pictures until the graphics chip has done with it, see SendBlocks
+constexpr uint32_t kSpareTime = 60;     // pictures until it is deleted
+
 struct State {
     std::unordered_map<const D3DResource*, Texture> m_textures;
+    std::vector<Spare>                              m_spares;       // the oldest first
+    uint32_t                                        m_picture;      // counts the calls of UpdateTextures
+    int                                             m_copyCount, m_reuseCount;      // since the last PrintTextureTimes
+    double                                          m_copyTime;     // seconds, of the same
     std::unordered_map<uint64_t, GLuint>            m_samplers;
     GLuint                                          m_empty[3];
     std::vector<uint8_t>                            m_rows;
@@ -115,6 +131,25 @@ GLenum GetTarget(SamplerKind kind) {
     return kind == SamplerKind::kCube ? GL_TEXTURE_CUBE_MAP : kind == SamplerKind::k3D ? GL_TEXTURE_3D : GL_TEXTURE_2D;
 }
 
+bool CanBeSpare(const Texture& texture) {
+    return !texture.m_isTarget && texture.m_kind == SamplerKind::k2D && texture.m_levelCount == 1;
+}
+
+/** 0 if there is none. */
+GLuint TakeSpare(GLenum format, uint32_t width, uint32_t height) {
+    const auto found = std::find_if(s_state.m_spares.begin(), s_state.m_spares.end(), [&](const Spare& spare) {
+        return spare.m_format == format && spare.m_width == width && spare.m_height == height &&
+               s_state.m_picture - spare.m_picture >= kSpareWait;
+    });
+    if (found == s_state.m_spares.end()) {
+        return 0;
+    }
+    const GLuint name = found->m_name;
+    s_state.m_spares.erase(found);
+    ++s_state.m_reuseCount;
+    return name;
+}
+
 /** Without contents. */
 bool CreateTexture(D3DResource& resource, bool isTarget, Texture& texture) {
     const host::TextureWords words(resource);
@@ -141,11 +176,17 @@ bool CreateTexture(D3DResource& resource, bool isTarget, Texture& texture) {
     const GLsizei levels = static_cast<GLsizei>(texture.m_levelCount);
     const GLsizei width = ToPixels(static_cast<int32_t>(size.m_width), texture.m_scale);
     const GLsizei height = ToPixels(static_cast<int32_t>(size.m_height), texture.m_scale);
-    glCreateTextures(GetTarget(texture.m_kind), 1, &texture.m_name);
-    if (texture.m_kind == SamplerKind::k3D) {
-        glTextureStorage3D(texture.m_name, levels, pFormat->m_internalFormat, width, height, static_cast<GLsizei>(size.m_depth));
-    } else {
-        CreateStorage(texture.m_name, levels, pFormat->m_internalFormat, width, height);
+    if (CanBeSpare(texture)) {
+        texture.m_name = TakeSpare(texture.m_format, texture.m_width, texture.m_height);
+    }
+    if (texture.m_name == 0) {
+        glCreateTextures(GetTarget(texture.m_kind), 1, &texture.m_name);
+        if (texture.m_kind == SamplerKind::k3D) {
+            glTextureStorage3D(texture.m_name, levels, pFormat->m_internalFormat, width, height,
+                               static_cast<GLsizei>(size.m_depth));
+        } else {
+            CreateStorage(texture.m_name, levels, pFormat->m_internalFormat, width, height);
+        }
     }
     GLint swizzle[4];
     GetChannels(resource, *pFormat, swizzle);
@@ -258,8 +299,12 @@ void Remove(const D3DResource* pResource) {
     const auto found = s_state.m_textures.find(pResource);
     if (found != s_state.m_textures.end()) {
         const Texture& texture = found->second;
-        // Drawing calls that are not finished keep it alive.
-        glDeleteTextures(1, texture.m_pLarger != nullptr ? &texture.m_ownName : &texture.m_name);
+        const GLuint name = texture.m_pLarger != nullptr ? texture.m_ownName : texture.m_name;
+        if (CanBeSpare(texture)) {
+            s_state.m_spares.push_back({name, texture.m_format, texture.m_width, texture.m_height, s_state.m_picture});
+        } else {
+            glDeleteTextures(1, &name);    // drawing calls that are not finished keep it alive
+        }
         s_state.m_textures.erase(found);
     }
 }
@@ -310,11 +355,14 @@ const Texture* GetTexture(D3DResource* pResource) {
         }
         return pTexture;
     }
+    const auto start = std::chrono::steady_clock::now();
     Texture texture{};
     if (!CreateTexture(*pResource, false, texture)) {
         return nullptr;
     }
     Fill(texture, *pResource);
+    ++s_state.m_copyCount;
+    s_state.m_copyTime += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     return &(s_state.m_textures[pResource] = texture);
 }
 
@@ -357,6 +405,23 @@ const Texture* GetTargetTexture(D3DResource* pResource) {
         return nullptr;
     }
     return &(s_state.m_textures[pResource] = texture);
+}
+
+void UpdateTextures() {
+    ++s_state.m_picture;
+    while (!s_state.m_spares.empty() && s_state.m_picture - s_state.m_spares.front().m_picture > kSpareTime) {
+        glDeleteTextures(1, &s_state.m_spares.front().m_name);
+        s_state.m_spares.erase(s_state.m_spares.begin());
+    }
+}
+
+void PrintTextureTimes() {
+    if (s_state.m_copyCount != 0) {
+        std::fprintf(stderr, "[opengl] %d textures copied in %.1f ms, %d of them took the place of an old one\n",
+                     s_state.m_copyCount, s_state.m_copyTime * 1000, s_state.m_reuseCount);
+        s_state.m_copyCount = s_state.m_reuseCount = 0;
+        s_state.m_copyTime = 0.0;
+    }
 }
 
 void ResizeTargetTextures() {

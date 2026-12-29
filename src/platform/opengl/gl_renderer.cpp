@@ -2013,6 +2013,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
     }
     FinishPendingDraw();
     GetMotionBlurOff() = IsMotionBlurOff();
+    UpdateTextures();
     UpdateHdTextures();
     const uint32_t number = ++s_state.m_pictureCount;
     if (std::exchange(s_state.m_hasNewGamma, false)) {
@@ -2073,6 +2074,7 @@ void hostRenderer_Present(D3DResource* pFrontBuffer) {
                                  "wait for OpenGL and the screen\n",
                          seconds * 1000.0 / pictures, seconds * 1000.0 / pictures - drawTime - showTime, drawTime, showTime);
             s_state.m_times.Print("since the last line", length * pictures);
+            PrintTextureTimes();
         }
     }
     const uint32_t callCount = s_state.m_drawCount - s_state.m_skippedCount - s_state.m_mergedCount;
