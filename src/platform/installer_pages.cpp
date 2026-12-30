@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "platform/host_stack.h"
@@ -24,6 +25,19 @@ constexpr char kFolderName[] = "/tabletennis";
 constexpr size_t kWorkerStack = 4 << 20;
 constexpr double kMeasuredTime = 30.0;      // the time that is left comes from the speed of the last seconds
 constexpr double kLeastTime = 5.0;
+
+/** Makes the folder if it can. */
+bool CanWrite(const std::string& folder) {
+    mkdir(folder.c_str(), 0777);
+    const std::string path = folder + "/access.tmp";
+    std::FILE* const pFile = std::fopen(path.c_str(), "wb");
+    if (pFile == nullptr) {
+        return false;
+    }
+    std::fclose(pFile);
+    unlink(path.c_str());
+    return true;
+}
 
 /** Rounded up, so that what is needed never looks as if it were there. */
 std::string FormatSize(uint64_t bytes) {
@@ -75,7 +89,12 @@ InstallerChoice installer_ReadChoice(const std::string& path) {
 
 InstallerPages::InstallerPages(InstallerSystem system)
     : m_system(std::move(system)), m_choice(installer_ReadChoice(m_system.m_choicePath)) {
-    StartSearch();
+    if (CanWrite(m_system.m_drives.front().m_folder + kFolderName)) {
+        StartSearch();
+    } else {
+        std::fprintf(stderr, "[installer] nothing can be written to %s\n", m_system.m_drives.front().m_folder.c_str());
+        Show(State::kNoAccess);
+    }
 }
 
 InstallerPages::~InstallerPages() {
@@ -297,6 +316,8 @@ void InstallerPages::Update(double time) {
 std::vector<std::string> InstallerPages::GetChoices() const {
     std::vector<std::string> choices;
     switch (m_state) {
+    case State::kNoAccess:
+        return {"Close"};
     case State::kNotFound:
         return {"Search again", "Close"};
     case State::kUnfinished:
@@ -327,6 +348,9 @@ std::vector<std::string> InstallerPages::GetChoices() const {
 
 void InstallerPages::Accept() {
     switch (m_state) {
+    case State::kNoAccess:
+        m_wantsToQuit = true;
+        break;
     case State::kNotFound:
         m_selected == 0 ? StartSearch() : void(m_wantsToQuit = true);
         break;
@@ -426,6 +450,11 @@ InstallerPage InstallerPages::GetPage() const {
     page.m_help = page.m_choices.empty() ? "" : "Up, down: select     " + accept + ": choose";
     std::vector<std::string>& lines = page.m_lines;
     switch (m_state) {
+    case State::kNoAccess:
+        page.m_title = "The app cannot use the storage";
+        lines = {"It has no access to " + m_system.m_drives.front().m_folder + ", so it can neither find the game nor save anything.",
+                 "On the PlayStation 5, ShadowMount+ gives apps this access. Close the app, start ShadowMount+ and then the app again."};
+        break;
     case State::kSearching:
         page.m_title = "Looking for your copy of the game";
         lines = {"One moment, please."};

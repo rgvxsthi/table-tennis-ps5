@@ -26,7 +26,7 @@ struct InstallerDrive {
 
 /** What the pages have to know about the system. */
 struct InstallerSystem {
-    std::vector<InstallerDrive> m_drives;                               // all that there can be; the first is always there
+    std::vector<InstallerDrive> m_drives;                               // all that there can be; the first one keeps the saved games
     std::function<bool(const std::string& folder)> m_isConnected;
     std::function<int64_t(const std::string& folder)> m_getFreeSpace;   // bytes, -1 if the system does not tell
     std::string m_choicePath;       // the file that keeps what the player has chosen
@@ -75,7 +75,7 @@ public:
     bool WantsToQuit() const { return m_wantsToQuit; }
 
 private:
-    enum class State { kSearching, kNotFound, kUnfinished, kSources, kTargets, kNoRoom, kAskReplace, kWorking, kAskStop, kStopping, kFailed };
+    enum class State { kNoAccess, kSearching, kNotFound, kUnfinished, kSources, kTargets, kNoRoom, kAskReplace, kWorking, kAskStop, kStopping, kFailed };
     struct Target {
         std::string m_folder, m_name;
         uint64_t    m_missing;      // bytes that have to be written
