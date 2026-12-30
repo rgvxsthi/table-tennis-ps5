@@ -67,6 +67,7 @@ There are two ways. Both make the same folder `tabletennis`, which takes 4.2 GB.
 |`python3 setup_game.py`|asks for your copy and for a place, then does the rest|
 |`python3 setup_game.py check COPY`|says whether your copy is the right one and complete|
 |`python3 setup_game.py prepare COPY PLACE`|makes the folder `tabletennis` in PLACE, and checks it|
+|`python3 setup_game.py prepare COPY PLACE --hd`|the same, and makes [HD textures and HD videos](HD.md), also for a finished folder|
 |`python3 setup_game.py doctor FOLDER`|names each file in a folder `tabletennis` that is missing or damaged|
 
 COPY is an `.iso` file or a folder with the files of the disc. If the script is stopped, the same command goes on where it was. It gets NumPy by itself, once, into the folder `.setup`.

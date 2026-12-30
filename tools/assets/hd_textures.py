@@ -148,22 +148,33 @@ def scan_file(number):
     return path, out
 
 
-def scan(game):
-    """{content_hash: what is known about the texture}"""
+def open_archives(game):
+    """[(name in small letters, archive)]"""
     assets = game / "assets"
-    for file in sorted(assets.rglob("*.rpf")):
-        if file.relative_to(assets).parts[0].lower() != "audio":
-            tasks.extend(t for t in Archive.open(file).walk(file.relative_to(game).as_posix().lower() + "/") if t[0].endswith(".xeck"))
+    return [(file.relative_to(game).as_posix().lower(), Archive.open(file)) for file in sorted(assets.rglob("*.rpf"))
+            if file.relative_to(assets).parts[0].lower() != "audio"]
+
+
+def scan(archives):
+    """{content_hash: what is known about the texture}"""
+    for archive_name, archive in archives:
+        tasks.extend(t for t in archive.walk(archive_name + "/") if t[0].endswith(".xeck"))
     if not tasks:
-        raise SystemExit(f"no archives in {assets}")
+        raise SystemExit("no archives of the game")
     uses = {}
-    with multiprocessing.get_context("fork").Pool(maxtasksperchild=8) as pool:
-        for path, found in pool.imap(scan_file, range(len(tasks))):
+
+    def add(results):
+        for path, found in results:
             for key, name, t, variables in found:
                 use = uses.setdefault(key, {"name": name, "files": [], "variables": set(), "source": path, "width": t.width,
                                             "height": t.height, "format": t.format, "dimension": t.dimension, "levels": t.levels})
                 use["files"].append(path)
                 use["variables"] |= variables
+    if os.name == "nt":                                     # has no fork
+        add(map(scan_file, range(len(tasks))))
+    else:
+        with multiprocessing.get_context("fork").Pool(maxtasksperchild=8) as pool:
+            add(pool.imap(scan_file, range(len(tasks))))
     return uses
 
 
@@ -515,7 +526,8 @@ def make(key, use, plan, data, model, device, view):
     return b"".join(out), len(out)
 
 
-def main():
+def main(arguments=None, archives=None):
+    """archives: as from open_archives, instead of --game"""
     parser = argparse.ArgumentParser(usage=__doc__)
     parser.add_argument("wanted", nargs="*")
     parser.add_argument("--game", type=Path, default=Path("gamefiles"))
@@ -523,9 +535,9 @@ def main():
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--view", type=Path)
     parser.add_argument("--device")
-    options = parser.parse_args()
+    options = parser.parse_args(arguments)
     started = time.time()
-    uses = scan(options.game)
+    uses = scan(archives or open_archives(options.game))
     source = {path: (archive, entry) for path, archive, entry in tasks}
     wanted = [w.lower().split("/") for w in options.wanted]
     chosen = {key: use for key, use in uses.items()

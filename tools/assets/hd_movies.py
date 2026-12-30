@@ -299,7 +299,7 @@ def check(source, target):
     return f"average off by {whole:.2f}, areas by {areas:.2f} of 255; last to first picture {step[0]:.2f}, new {step[1]:.2f}"
 
 
-def main():
+def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("wanted", nargs="*")
     parser.add_argument("--game", type=Path, default=Path("gamefiles"))
@@ -308,7 +308,7 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--device")
     parser.add_argument("--lossless", action="store_true")
-    options = parser.parse_args()
+    options = parser.parse_args(arguments)
     order = ("mainmenu", "movie_", "attract", "logos")
     sources = sorted((p for p in (options.game / "movies").iterdir() if p.name.lower().endswith("_w.bik")
                       and (not options.wanted or any(w.lower() in p.name.lower() for w in options.wanted))),

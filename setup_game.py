@@ -6,8 +6,13 @@
     python3 setup_game.py prepare COPY PLACE    makes the folder PLACE/tabletennis; run it again if it was stopped
     python3 setup_game.py doctor FOLDER         checks a folder "tabletennis" and names what is wrong
 
+    prepare ... --hd-textures                   also makes larger textures: 2.7 GB more, 45 minutes on a Mac with M5
+    prepare ... --hd-videos                     also makes larger videos: 0.4 GB more, 65 minutes; needs FFmpeg
+    prepare ... --hd                            both. They can also be added later to a finished folder: see docs/HD.md
+
 COPY is an image of the Xbox 360 disc (.iso) or a folder with its files. It is never changed. PLACE can be a USB drive.
-Needs Python 3.9 or newer, and NumPy, which it gets by itself into a folder of its own (.setup).
+Needs Python 3.9 or newer, and NumPy, which it gets by itself into a folder of its own (.setup). HD needs a fast graphics chip,
+Python 3.11 or newer and about 1 GB more in that folder for PyTorch; Linux with NVIDIA needs several GB.
 """
 
 import argparse
@@ -34,6 +39,7 @@ SOUNDS = "assets/audio/X360Banks/X360Banks.rpf"
 MOVIE_COUNT = 69
 ARCHIVES_SIZE = 2_720_000_000       # converted
 WORKER_MEMORY = 3 << 30
+HD_TEXTURES_SIZE, HD_VIDEOS_SIZE = 5_600_000_000, 500_000_000      # while they are made; the textures are put in order at the end
 
 
 class Problem(Exception):
@@ -302,14 +308,58 @@ def prepare(copy, place):
         raise Problem("The finished folder is not right:\n  " + "\n  ".join(problems))
     place.manifest.unlink()
     place.mark.unlink()
+    print(f"\nThe game is finished, and everything was checked: {place.root}")
+    return 0
+
+
+def show_next(place):
     print(f"""
-Done. Everything was checked: {place.root}
+Done: {place.root}
 
 Next, one of these two ways:
   USB drive:  the folder has to be at the top of the drive, named "tabletennis". Connect the drive to the console.
   Network:    copy the whole folder to /data/tabletennis on the console, for instance with FTP.
 Then start the app.""")
-    return 0
+
+
+# ── HD textures and HD videos ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def check_hd(place, wants_textures, wants_videos):
+    """Says before the long work what is missing for it."""
+    if wants_videos and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        raise Problem("The HD videos need FFmpeg. macOS: brew install ffmpeg. Ubuntu: sudo apt install ffmpeg. "
+                      "Windows: winget install ffmpeg, then open a new window.")
+    import torch
+    if not (torch.cuda.is_available() or torch.backends.mps.is_available()):
+        raise Problem("PyTorch finds no graphics chip that it can use, and without one HD takes days. Nothing was changed.\n"
+                      "Windows, and Linux with AMD, need another PyTorch: see \"Graphics chips\" in docs/HD.md. "
+                      "Without --hd the game is prepared as usual.")
+    hd = place.archives / "hd"
+    there = sum(f.stat().st_size for f in hd.rglob("*") if f.is_file()) if hd.is_dir() else 0
+    needed = HD_TEXTURES_SIZE * wants_textures + HD_VIDEOS_SIZE * wants_videos - there
+    if not place.record.exists():
+        needed += ARCHIVES_SIZE - (place.store.stat().st_size if place.store.exists() else 0)
+    free = shutil.disk_usage(place.root if place.root.exists() else place.root.parent).free
+    if free < needed:
+        raise Problem(f"There is not enough room for HD: {size_text(needed)} are needed, {size_text(free)} are free. Nothing was changed.")
+
+
+def make_hd(copy, place, wants_textures, wants_videos):
+    from tools.assets.rpf import Archive
+    hd = place.archives / "hd"
+    if wants_textures:
+        from tools.assets import hd_textures
+        print("\nHD textures:", flush=True)
+        hd_textures.main(["--output", str(hd)], [(name.lower(), Archive(copy.read(name), name)) for name in sorted(ARCHIVES)])
+    if wants_videos:
+        from tools.assets import hd_movies
+        print("\nHD videos:", flush=True)
+        try:
+            hd_movies.main(["--game", str(place.game), "--output", str(hd / "movies")])
+        except SystemExit as e:
+            if e.code:
+                raise
+    print("\nSwitch HD on in the game: hold R3, press left on the directional pad.")
 
 
 # ── Doctor ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -364,7 +414,7 @@ def find_problems(place, tables):
             Archive(map_file(sounds), sounds.name)
         except ValueError as e:
             problems.append(f"{sounds} is damaged or cut off: {e}")
-    return problems + check_movies(place)
+    return problems + check_movies(place) + check_hd_textures(place)
 
 
 def check_pieces(place):
@@ -399,6 +449,18 @@ def check_movies(place):
     return problems
 
 
+def check_hd_textures(place):
+    index, textures = (place.archives / "hd" / name for name in ("index.bin", "textures.bin"))
+    if not index.is_file():
+        return []
+    data = index.read_bytes()
+    if data[:4] != b"TTHD" or len(data) != 16 + 32 * struct.unpack_from("<I", data, 8)[0]:
+        return [f"{index} is damaged or cut off."]
+    end = max((sum(struct.unpack_from("<QI", data, at + 16)) for at in range(16, len(data), 32)), default=0)
+    size = textures.stat().st_size if textures.is_file() else 0
+    return [f"{textures} is cut off or missing: {size} bytes, at least {end} are needed."] if size < end else []
+
+
 def doctor(place):
     if not place.root.is_dir() or not (place.game.is_dir() or place.archives.is_dir()):
         raise Problem(f"{place.root} has no folders \"game\" and \"converted\". Choose the folder \"tabletennis\" itself.")
@@ -415,23 +477,25 @@ def doctor(place):
 
 # ── Start ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def get_numpy():
-    """Starts again with a Python that has NumPy. The user's own Python is not changed."""
+def get_packages(*names):
+    """Starts again with a Python that has them. The user's own Python is not changed."""
+    imports = "import " + ", ".join(names)
     try:
-        import numpy  # noqa: F401
+        exec(imports)
         return
     except ImportError:
         pass
     python = PRIVATE / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if Path(sys.prefix).resolve() == PRIVATE.resolve():
-        raise Problem(f"NumPy does not work here. Delete the folder {PRIVATE} and start again.")
+        raise Problem(f"{', '.join(names)} does not work here. Delete the folder {PRIVATE} and start again.")
     try:
-        if not python.exists() or subprocess.run([python, "-c", "import numpy"], capture_output=True).returncode != 0:
-            print(f"Getting NumPy, once, into {PRIVATE}")
-            subprocess.run([sys.executable, "-m", "venv", "--clear", PRIVATE], check=True)
-            subprocess.run([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "numpy"], check=True)
+        if not python.exists() or subprocess.run([python, "-c", imports], capture_output=True).returncode != 0:
+            print(f"Getting {', '.join(names)}, once, into {PRIVATE}", flush=True)
+            if not python.exists() or subprocess.run([python, "-m", "pip", "--version"], capture_output=True).returncode != 0:
+                subprocess.run([sys.executable, "-m", "venv", "--clear", PRIVATE], check=True)
+            subprocess.run([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *names], check=True)
     except (subprocess.CalledProcessError, OSError):
-        raise Problem("NumPy could not be installed. Look whether you are online. On Ubuntu and Debian you also need: "
+        raise Problem(f"{', '.join(names)} could not be installed. Look whether you are online. On Ubuntu and Debian you also need: "
                       "sudo apt install python3-venv")
     try:
         sys.exit(subprocess.run([python, __file__, *sys.argv[1:]]).returncode)
@@ -451,10 +515,17 @@ def ask(question):
             return Path(text).expanduser()
 
 
+def ask_yes(question):
+    return input(question + " [y/N] ").strip().lower() in ("y", "yes")
+
+
 def main():
     parser = argparse.ArgumentParser(usage=__doc__.partition("\n\n")[2], add_help=True)
     parser.add_argument("command", nargs="?", choices=("check", "prepare", "doctor"))
     parser.add_argument("paths", nargs="*", type=Path)
+    parser.add_argument("--hd", action="store_true")
+    parser.add_argument("--hd-textures", action="store_true")
+    parser.add_argument("--hd-videos", action="store_true")
     options = parser.parse_args()
     if sys.version_info < (3, 9):
         raise Problem("This needs Python 3.9 or newer.")
@@ -463,10 +534,21 @@ def main():
         options.command = "prepare"
         options.paths = [ask("1. Your copy: drag the .iso file, or the folder of the disc, into this window and press Enter: "),
                          ask("2. Where to write: drag a USB drive or a folder with 4.2 GB of free space here and press Enter: ")]
+        print("3. HD is optional and can be added later. It needs a fast graphics chip and takes long.")
+        options.hd_textures = ask_yes("   Larger textures? 45 minutes on a Mac with M5, 2.7 GB more, clear to see at 4K.")
+        options.hd_videos = ask_yes("   Larger videos? 65 minutes, 0.4 GB more, little to see. Needs FFmpeg.")
+        # The script may start itself again, with a Python that has the packages: it must not ask again.
+        sys.argv[1:] = ["prepare", *map(str, options.paths), *["--hd-textures"] * options.hd_textures, *["--hd-videos"] * options.hd_videos]
     if len(options.paths) != (2 if options.command == "prepare" else 1):
         parser.error("wrong number of paths")
+    wants_textures, wants_videos = options.hd or options.hd_textures, options.hd or options.hd_videos
+    wants_hd = wants_textures or wants_videos
+    if wants_hd and options.command != "prepare":
+        parser.error("--hd is only for prepare")
+    if wants_hd and sys.version_info < (3, 11):
+        raise Problem("HD needs Python 3.11 or newer.")
     first = options.paths[0].expanduser()
-    get_numpy()
+    get_packages("numpy", *["torch", "spandrel"] * wants_hd)
     if options.command == "doctor":
         return doctor(Place(first.resolve()))
     copy = Copy(first)
@@ -477,7 +559,15 @@ def main():
     place = options.paths[1].expanduser().resolve()
     if not place.is_dir():
         raise Problem(f"There is no folder or drive {place}.")
-    return prepare(copy, Place(place if place.name == "tabletennis" else place / "tabletennis"))
+    place = Place(place if place.name == "tabletennis" else place / "tabletennis")
+    if wants_hd:
+        check_hd(place, wants_textures, wants_videos)
+    if prepare(copy, place) != 0:
+        return 1
+    if wants_hd:
+        make_hd(copy, place, wants_textures, wants_videos)
+    show_next(place)
+    return 0
 
 
 if __name__ == "__main__":

@@ -58,6 +58,8 @@ python3 setup_game.py
 
 On Windows it is `py setup_game.py`; nobody has tried it there yet. The script asks for your `.iso` file or the folder of your disc, and for a place to write to, such as a USB drive. It checks your disc, converts the files and makes a folder `tabletennis` of 4.2 GB. If you stop it, run it again: it goes on where it was.
 
+It can also make [HD textures and HD videos](docs/HD.md), now or later. That is optional, needs a fast graphics chip, and took under two hours on a Mac with M5.
+
 **2. Build the app, on Linux.** Ubuntu 24.04 was tried. Install the [packages](docs/DECOMPILATION.md#linux) and [three free tools for the console](docs/PS5.md#build). Then:
 
 ```bash
