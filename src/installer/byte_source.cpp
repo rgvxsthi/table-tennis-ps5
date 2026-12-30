@@ -6,6 +6,7 @@
  */
 #include "installer/byte_source.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 
@@ -20,6 +21,22 @@ WriteError::WriteError(const std::string& path, int code)
 
 bool WriteError::IsDriveFull() const {
     return m_code == ENOSPC || m_code == EDQUOT;
+}
+
+void WriteAll(int file, uint64_t offset, const void* pData, size_t size, const std::string& path) {
+    const auto* pAt = static_cast<const uint8_t*>(pData);
+    while (size != 0) {
+        const ssize_t count = pwrite(file, pAt, std::min<size_t>(size, 64 << 20), static_cast<off_t>(offset));
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            throw WriteError(path, errno);
+        }
+        pAt += count;
+        offset += static_cast<uint64_t>(count);
+        size -= static_cast<size_t>(count);
+    }
 }
 
 void ByteSource::CheckRange(uint64_t offset, size_t size) const {

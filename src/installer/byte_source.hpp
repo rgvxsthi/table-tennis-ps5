@@ -37,6 +37,9 @@ private:
     int m_code;     // errno
 };
 
+/** Writes at a place in an open file, or throws a WriteError that names `path`. */
+void WriteAll(int file, uint64_t offset, const void* pData, size_t size, const std::string& path);
+
 /** Memory for whole files. It comes from malloc and not from the heap of the game, which is small. */
 class Buffer {
 public:

@@ -125,8 +125,9 @@ void CopyFile(const GameFile& file, const std::string& path, const std::atomic<b
     const SourcePtr source = file.m_open();
     MakeFolders(fs::path(path).parent_path().string());
     const std::string unfinished = path + ".new";
-    std::FILE* const pFile = std::fopen(unfinished.c_str(), "wb");
-    if (pFile == nullptr) {
+    // not fwrite: large pieces go to the drive as they are
+    const int output = open(unfinished.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (output < 0) {
         throw WriteError(unfinished, errno);
     }
     try {
@@ -137,20 +138,18 @@ void CopyFile(const GameFile& file, const std::string& path, const std::atomic<b
             }
             const auto size = static_cast<size_t>(std::min<uint64_t>(part.Size(), source->Size() - at));
             source->Read(at, part.Data(), size);
-            if (std::fwrite(part.Data(), 1, size, pFile) != size) {
-                throw WriteError(unfinished, errno);
-            }
+            WriteAll(output, at, part.Data(), size, unfinished);
             progress(at + size);
         }
-        if (std::fflush(pFile) != 0 || fsync(fileno(pFile)) != 0) {
+        if (fsync(output) != 0) {
             throw WriteError(unfinished, errno);
         }
     } catch (...) {
-        std::fclose(pFile);
+        close(output);
         unlink(unfinished.c_str());
         throw;
     }
-    if (std::fclose(pFile) != 0 || std::rename(unfinished.c_str(), path.c_str()) != 0) {
+    if (close(output) != 0 || std::rename(unfinished.c_str(), path.c_str()) != 0) {
         throw WriteError(path, errno);
     }
 }

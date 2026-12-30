@@ -11,6 +11,7 @@
 #include "installer_pages.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -276,8 +277,14 @@ void InstallerPages::StartInstallation(bool mayReplace) {
         tools.m_threads = m_system.m_threads;
         installer::InstallOptions options;
         options.m_pStop = &m_isStopped;
-        options.m_progress = [this](const installer::InstallProgress& progress) {
+        const auto start = std::chrono::steady_clock::now();
+        options.m_progress = [this, start](const installer::InstallProgress& progress) {
             const std::lock_guard<std::mutex> lock(m_lock);
+            if (progress.m_step != m_progress.m_step) {
+                const std::chrono::duration<double> time = std::chrono::steady_clock::now() - start;
+                std::fprintf(stderr, "[installer] step %d of the installation begins after %.0f s\n",
+                             static_cast<int>(progress.m_step) + 1, time.count());
+            }
             m_progress = progress;
         };
         installer::Install(installer::GameSource::Open(choice.m_source), installer_GetPlace(choice.m_place), tools, options);
