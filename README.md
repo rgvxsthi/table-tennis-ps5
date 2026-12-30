@@ -34,7 +34,7 @@ All pictures on this page were taken with the Linux version, which has the same 
 |HD textures and HD videos|✅ work; you [make them yourself](docs/HD.md)|
 |Slow motion and replays|🟡 some fall below 60 pictures per second|
 |Hands of the players|🟡 slight glitches during fast shots|
-|Installer in the app|🧪 works on Linux, not tried on a PS5|
+|Installer in the app|✅ works with a folder of the disc's files; an `.iso` was only tried on Linux|
 |Online play, two players on one console|🧪 work on Linux, not tried on a PS5|
 
 Other PS5 models and firmwares may work, but nobody has tried them yet. [Tell us](https://github.com/rgvxsthi/table-tennis-ps5/issues) if you do.
@@ -42,6 +42,7 @@ Other PS5 models and firmwares may work, but nobody has tried them yet. [Tell us
 ## What you need
 
 - **Console:** a PS5 that can start homebrew, and a homebrew loader that can register apps
+- **Access to the storage:** [ShadowMount+](https://github.com/drakmor/ShadowMountPlus) running before you start the app. It lets the app see `/data` and USB drives; other ways were not tried
 - **Game:** your own Xbox 360 disc, of the edition for the USA and Europe, as an `.iso` file or a folder with its files
 - **Space:** 4.2 GB on the console or on a USB drive
 - **Computer:** any for the files of the game; Linux on x86-64 to build the app
@@ -85,12 +86,12 @@ python3 setup_game.py doctor /path/to/tabletennis
 
 <img src="docs/images/installer.png" alt="Installer page: The game is being installed, 47%" width="480">
 
-The app can also convert your copy itself. Then you leave out step 1. **It works on Linux, but nobody has tried it on a PS5 yet.**
+The app can also convert your copy itself. Then you leave out step 1. On a PS5 Slim it took about 35 minutes, from a folder with the files of the disc on the internal storage. An `.iso` file works on Linux; nobody has tried it on a PS5 yet.
 
 1. Put a disc image (`.iso`) or the folder with the files of your disc on a USB drive or into `/data`.
 2. Start the app and follow the pages. It needs 4.2 GB.
 
-[docs/PS5.md](docs/PS5.md#bring-your-copy-of-the-game) describes each page. If you try it, please [tell us](https://github.com/rgvxsthi/table-tennis-ps5/issues) how it went.
+[docs/PS5.md](docs/PS5.md#bring-your-copy-of-the-game) describes each page. If you try an `.iso`, please [tell us](https://github.com/rgvxsthi/table-tennis-ps5/issues) how it went.
 
 ### Update
 
@@ -144,6 +145,12 @@ Hold **R3** and press **left** on the directional pad, at any time after the log
 It has not found the prepared files, or something is wrong with them. The page names the file. On a computer, `python3 setup_game.py doctor FOLDER` checks all of them.
 
 On a USB drive, the folder `tabletennis` has to be at the top.
+</details>
+
+<details>
+<summary><b>The app says "The app cannot use the storage"</b></summary>
+
+It cannot write to `/data`. Close the app, start ShadowMount+, and start the app again.
 </details>
 
 <details>

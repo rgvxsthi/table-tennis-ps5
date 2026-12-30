@@ -84,7 +84,7 @@ rm -rf "$app"
 mkdir -p "$app/sce_sys" "$app/sce_module"
 "$tool" self --sign --in "$output/eboot.elf" --out "$app/eboot.bin" --magic 0x1D3D154F
 cp "$template/runtime/libc.prx" "$app/sce_module/"
-cp "$template/sce_sys/icon0.png" "$app/sce_sys/"
+cp "$root/tools/ps5/icon0.png" "$app/sce_sys/"
 python3 "$root/tools/ps5/param.py" "$template/sce_sys/param.json" "$app/sce_sys/param.json"
 chmod -R a+rwX "$app"
 echo "$app"

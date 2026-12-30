@@ -11,7 +11,7 @@ Nothing of the game is in the app. You need your own copy of the Xbox 360 disc.
 |Menus, movies, music and sound, whole matches|The picture falls below 60 per second in some slow-motion shots and replays|
 |60 pictures per second in most of a match, at 3840x2160 with smooth edges and HD textures|Slight glitches on the hands during fast shots|
 |60 pictures per second in the menus and movies, also with HD videos; saved games, settings and the menu for them|Two players on one console, and playing online: tried on Linux only|
-|DualSense with vibration, light and up to four controllers; its speaker plays the player's own hits, the net, the focus meter, the umpire, the serve stance, and a heartbeat at match point|The installer: tried on Linux only|
+|DualSense with vibration, light and up to four controllers; its speaker plays the player's own hits, the net, the focus meter, the umpire, the serve stance, and a heartbeat at match point|The installer with an `.iso` file: tried on Linux only. With a folder of the disc's files it works on the console|
 |The game in the internal storage or on a USB drive||
 
 The motion blur of the players is off at first. It can be switched on, but with fewer than 60 pictures per second it leaves long trails.
@@ -40,6 +40,20 @@ Not tried on the console yet. The code for it is the one that Linux uses, tested
 
 Before you replace the app, close the game: Options button, "Close Game".
 
+### As a package
+
+[ps5-pkgkit](https://github.com/BlackBearRevived/ps5-pkgkit) makes one file out of the folder `PPSA99706`, for loaders that install packages. Version 0.3.0 was used:
+
+```bash
+python3 ps5-pkgkit.pyz build PPSA99706 -o TableTennis.pkg
+```
+
+It was installed with PS Upload on firmware 14.23. If the app was registered as a folder before, remove that first; the saved games in `/data/tabletennis` stay.
+
+### Access to the storage
+
+An app sees `/data` and the USB drives only if something gives it access. ShadowMount+ does that when the app starts, so it has to run before. Without access the app says "The app cannot use the storage". Other ways were not tried.
+
 ## Bring your copy of the game
 
 There are two ways. Both make the same folder `tabletennis`, which takes 4.2 GB.
@@ -61,7 +75,7 @@ Then copy the folder to `/data/tabletennis` on the console, or keep it at the to
 
 ### With the app
 
-The app can convert your copy at its first start, on the console. **This was tried on Linux, not on a console yet.**
+The app can convert your copy at its first start, on the console. On a PS5 Slim it took about 35 minutes, from a folder on the internal storage: 15 to convert, and 20 to copy the sounds and movies. An `.iso` file was tried on Linux only.
 
 1. You need one of these, of the edition for the USA and Europe:
    - an image of the Xbox 360 disc, a file that ends in `.iso`. Images with other data in front of the game's part work too.
@@ -168,7 +182,7 @@ sh tools/ps5/build.sh                    # the app: build_ps5/PPSA99706
 
 If something is missing, `tools/ps5/build.sh` lists all of it and says how to get it.
 
-The app has the icon of the template. For another one, put your own `icon0.png` into `sce_sys`. Pictures and music from the game do not belong into this repository or into an app that you give away.
+The icon is `tools/ps5/icon0.png`, drawn for this project. For another one, put your own `icon0.png` into `sce_sys` of the app. Pictures and music from the game do not belong into this repository or into an app that you give away.
 
 ### A faster OpenGL library
 
