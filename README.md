@@ -6,7 +6,7 @@
 
 - **Not an emulator.** The project [OZORDI/tt-decomp](https://github.com/OZORDI/tt-decomp) rebuilt the game's code as C++. This fork makes it a PS5 app, with its own renderer, sound and DualSense support.
 - **Playable.** Matches run at 60 pictures per second most of the time, in 4K, on a PS5 Slim with firmware 14.23.
-- **Bring your own disc.** There is no file of the game here, and no finished app to download.
+- **Bring your own disc.** The [app to download](https://github.com/rgvxsthi/table-tennis-ps5/releases/latest) has no file of the game in it.
 
 [Pictures](#pictures) · [What works](#what-works) · [What you need](#what-you-need) · [Install](#install) · [Controls](#controls) · [Settings](#settings) · [Problems](#problems-and-questions) · [For developers](#for-developers) · [Legal](#legal)
 
@@ -45,10 +45,20 @@ Other PS5 models and firmwares may work, but nobody has tried them yet. [Tell us
 - **Access to the storage:** [ShadowMount+](https://github.com/drakmor/ShadowMountPlus) running before you start the app. It lets the app see `/data` and USB drives; other ways were not tried
 - **Game:** your own Xbox 360 disc, of the edition for the USA and Europe, as an `.iso` file or a folder with its files
 - **Space:** 4.2 GB on the console or on a USB drive
-- **Computer:** any for the files of the game; Linux on x86-64 to build the app
+- **Computer:** not needed with the package. Any can prepare the files of the game; building the app takes Linux on x86-64
 
 <!-- install: start -->
 ## Install
+
+### With the package
+
+1. [Download](https://github.com/rgvxsthi/table-tennis-ps5/releases/latest) `TableTennis-PS5-v0.9.0.pkg`, and install it with your package installer.
+2. Put your `.iso` file or the folder with the files of your disc on a USB drive (exFAT for an `.iso`), or into `/data`.
+3. Start ShadowMount+, then the app. It converts your copy once and then starts the game. More about that [below](#the-installer-in-the-app).
+
+To save time on the console, prepare the files on a computer instead: step 1 of the next part.
+
+### With your own build
 
 **1. Prepare the game, on Windows, macOS or Linux.** Get the code: [download it](https://github.com/rgvxsthi/table-tennis-ps5/archive/refs/heads/ps5.zip) and unpack it, or use git. You need [Python](https://www.python.org/downloads/) 3.9 or newer. In a terminal, in the folder of the code:
 
@@ -88,7 +98,7 @@ python3 setup_game.py doctor /path/to/tabletennis
 
 <img src="docs/images/installer.png" alt="Installer page: The game is being installed, 47%" width="480">
 
-The app can also convert your copy itself. Then you leave out step 1. On a PS5 Slim it took about 35 minutes, from a folder with the files of the disc on the internal storage. An `.iso` file works on Linux; nobody has tried it on a PS5 yet.
+The app can also convert your copy itself. Then you need no computer for the files. On a PS5 Slim it took about 35 minutes, from a folder with the files of the disc on the internal storage. An `.iso` file works on Linux; nobody has tried it on a PS5 yet.
 
 1. Put a disc image (`.iso`) or the folder with the files of your disc on a USB drive or into `/data`.
 2. Start the app and follow the pages. It needs 4.2 GB.
@@ -98,7 +108,7 @@ The app can also convert your copy itself. Then you leave out step 1. On a PS5 S
 ### Update
 
 1. Close the game: Options button, "Close Game".
-2. Replace the folder `PPSA99706`.
+2. Replace the folder `PPSA99706`, or install the new package.
 
 Your saved games are in `/data/tabletennis/saved/` and stay.
 <!-- install: end -->
@@ -174,9 +184,9 @@ Switch on "Show FPS", and "Motion blur" off. The ready-made OpenGL library is sl
 </details>
 
 <details>
-<summary><b>Can I download the app or the converted files?</b></summary>
+<summary><b>Can I download the converted files?</b></summary>
 
-No. The converted files are the game itself, so everybody makes them from their own disc. A finished app is not offered either.
+No. They are the game itself, so everybody makes them from their own disc. Only the [app](https://github.com/rgvxsthi/table-tennis-ps5/releases/latest) can be downloaded; it has nothing of the disc in it.
 </details>
 
 <details>
@@ -216,4 +226,4 @@ What helps every system belongs into the [original project](https://github.com/O
 
 This project is for educational and preservation purposes. It does not come from Rockstar Games, Take-Two or Sony, and none of them has approved it. All names belong to their owners, and so does what the pictures on this page show of the game. You must own a legal copy of the game.
 
-The code is under CC0, except for the parts named in [docs/DECOMPILATION.md](docs/DECOMPILATION.md#legal). A built app contains parts of tools under the GPL version 3, so it can only be passed on under those terms, with its source ([details](docs/PS5.md#build)).
+The code is under CC0, except for the parts named in [docs/DECOMPILATION.md](docs/DECOMPILATION.md#legal). A built app contains parts of tools under the GPL version 3, so it can only be passed on under those terms, with its source ([details](docs/PS5.md#build)). The source of the package is next to it on the page of the release.
