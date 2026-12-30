@@ -1,75 +1,104 @@
 # Table Tennis for PlayStation 5
 
-**Play *Rockstar Games Presents Table Tennis* (Xbox 360, 2006) natively on a PS5 that can start homebrew.**
+**Play *Rockstar Games Presents Table Tennis* (Xbox 360, 2006) as a native app on a PS5 that can start homebrew.**
 
-This is not an emulator. The project [OZORDI/tt-decomp](https://github.com/OZORDI/tt-decomp) rebuilt the game's code as C++, and this fork makes it a real PS5 app, with its own renderer, sound and DualSense support.
+![The main menu of the game](docs/images/main-menu.jpg)
 
-> **You need your own copy of the Xbox 360 disc.** There is no file of the game here, and no finished app to download.
+- **Not an emulator.** The project [OZORDI/tt-decomp](https://github.com/OZORDI/tt-decomp) rebuilt the game's code as C++. This fork makes it a PS5 app, with its own renderer, sound and DualSense support.
+- **Playable.** Matches run at 60 pictures per second most of the time, in 4K, on a PS5 Slim with firmware 14.23.
+- **Bring your own disc.** There is no file of the game here, and no finished app to download.
 
-[What works](#what-works) · [What you need](#what-you-need) · [Install](#install) · [Controls](#controls) · [Settings](#settings) · [Problems](#problems-and-questions) · [For developers](#for-developers) · [Legal](#legal)
+[Pictures](#pictures) · [What works](#what-works) · [What you need](#what-you-need) · [Install](#install) · [Controls](#controls) · [Settings](#settings) · [Problems](#problems-and-questions) · [For developers](#for-developers) · [Legal](#legal)
+
+## Pictures
+
+|Title screen|Choose a player|
+|-|-|
+|![Title screen with the hint for the settings](docs/images/title.jpg)|![Two players side by side with their strengths](docs/images/characters.jpg)|
+|**Choose a venue**|**Settings of this port, over the main menu**|
+|![List of the venues](docs/images/venue.jpg)|![Settings menu with resolution, edge smoothing and more](docs/images/settings.jpg)|
+
+All pictures on this page were taken with the Linux version, which has the same renderer. They are not captures from a PS5. The settings menu has three more lines there, for the DualSense.
 
 ## What works
 
 ||State|
 |-|-|
-|Menus, movies, music and sound|✅ works|
+|Menus, movies, music and sound|✅ works, menus at 60 pictures per second|
 |Whole matches against the computer|✅ works|
-|Saved games and settings|✅ works|
-|DualSense with vibration|✅ works, up to four controllers|
-|Files on the internal storage or a USB drive|✅ works|
-|Speed|✅ mostly 57 to 60 pictures per second in matches, at 4K|
+|Speed|✅ 60 pictures per second in most of a match, at 4K|
 |Picture|✅ 720p, 1080p, 1440p or 4K, with smooth edges and FSR 1|
-|Settings menu over the game|✅ works, see [below](#settings)|
-|DualSense extras|✅ fine vibration, light bar, sounds in the controller|
-|Menus|✅ 60 pictures per second, also with HD videos|
+|Saved games and settings|✅ works|
+|DualSense|✅ up to four controllers, fine vibration, light bar, sounds in the controller|
+|Files on the internal storage or a USB drive|✅ works|
 |HD textures and HD videos|✅ work; you [make them yourself](docs/HD.md)|
+|Slow motion and replays|🟡 some fall below 60 pictures per second|
 |Hands of the players|🟡 slight glitches during fast shots|
-|Installer in the app, online play, two players on one console|🧪 work on Linux, not tried on a PS5|
+|Installer in the app|🧪 works on Linux, not tried on a PS5|
+|Online play, two players on one console|🧪 work on Linux, not tried on a PS5|
 
-Played on a **PS5 Slim with firmware 14.23**. Other models and firmwares may work, but nobody has tried them yet.
+Other PS5 models and firmwares may work, but nobody has tried them yet. [Tell us](https://github.com/rgvxsthi/table-tennis-ps5/issues) if you do.
 
 ## What you need
 
 - **Console:** a PS5 that can start homebrew, and a homebrew loader that can register apps
-- **Game:** your own Xbox 360 disc, as a folder with its files
-- **Space:** about 6 GB on the console or on a USB drive
-- **Computer:** Linux on x86-64, to convert the files and to build the app
+- **Game:** your own Xbox 360 disc, of the edition for the USA and Europe, as an `.iso` file or a folder with its files
+- **Space:** 4.2 GB on the console or on a USB drive
+- **Computer:** any for the files of the game; Linux on x86-64 to build the app
 
+<!-- install: start -->
 ## Install
 
-**1. Get the code and build the converter** on the Linux computer. The [packages it needs](docs/DECOMPILATION.md#linux) are listed for Ubuntu 24.04.
+**1. Prepare the game, on Windows, macOS or Linux.** Get the code: [download it](https://github.com/rgvxsthi/table-tennis-ps5/archive/refs/heads/ps5.zip) and unpack it, or use git. You need [Python](https://www.python.org/downloads/) 3.9 or newer. In a terminal, in the folder of the code:
 
 ```bash
-git clone https://github.com/rgvxsthi/table-tennis-ps5.git
-cd table-tennis-ps5
-export TT_LLVM=/usr/lib/llvm-18
-cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
-ninja -C build convert_archives
+python3 setup_game.py
 ```
 
-**2. Convert the game.** Copy the files of your disc into `gamefiles/`, so that `gamefiles/assets/assets.rpf` is there. Then, once:
+On Windows it is `py setup_game.py`; nobody has tried it there yet. The script asks for your `.iso` file or the folder of your disc, and for a place to write to, such as a USB drive. It checks your disc, converts the files and makes a folder `tabletennis` of 4.2 GB. If you stop it, run it again: it goes on where it was.
 
-```bash
-build/convert_archives gamefiles converted/assets
-```
-
-**3. Copy both folders to the console,** for instance with FTP. On a USB drive the folder `tabletennis` goes to the top.
-
-|From the computer|To the console|Size|
-|-|-|-|
-|`gamefiles/`|`/data/tabletennis/game/`|3.3 GB|
-|`converted/`|`/data/tabletennis/converted/`|2.6 GB|
-
-**4. Build the app.** It needs three free tools for the console; [docs/PS5.md](docs/PS5.md#build) says which ones and where to put them.
+**2. Build the app, on Linux.** Ubuntu 24.04 was tried. Install the [packages](docs/DECOMPILATION.md#linux) and [three free tools for the console](docs/PS5.md#build). Then:
 
 ```bash
 sh tools/assets/ffmpeg/build.sh ps5      # once
 sh tools/ps5/build.sh
 ```
 
-**5. Install it.** Copy the folder `build_ps5/PPSA99706` to `/data/homebrew/` on the console, register it with your homebrew loader, and start it from the home screen.
+If something is missing, the second script says what, and how to get it.
 
-**To update,** close the game first (Options button, "Close Game"), then replace the folder `PPSA99706`. Your saved games are in `/data/tabletennis/saved/` and stay.
+**3. Copy both to the console.**
+
+|Folder|To|
+|-|-|
+|`tabletennis`|the top of a USB drive that stays connected, or `/data/tabletennis/` with FTP|
+|`build_ps5/PPSA99706`|`/data/homebrew/PPSA99706/`|
+
+**4. Register the app** with your homebrew loader, and start it from the home screen.
+
+**Is something wrong with the files?** This names each file that is missing or damaged:
+
+```bash
+python3 setup_game.py doctor /path/to/tabletennis
+```
+
+### The installer in the app
+
+<img src="docs/images/installer.png" alt="Installer page: The game is being installed, 47%" width="480">
+
+The app can also convert your copy itself. Then you leave out step 1. **It works on Linux, but nobody has tried it on a PS5 yet.**
+
+1. Put a disc image (`.iso`) or the folder with the files of your disc on a USB drive or into `/data`.
+2. Start the app and follow the pages. It needs 4.2 GB.
+
+[docs/PS5.md](docs/PS5.md#bring-your-copy-of-the-game) describes each page. If you try it, please [tell us](https://github.com/rgvxsthi/table-tennis-ps5/issues) how it went.
+
+### Update
+
+1. Close the game: Options button, "Close Game".
+2. Replace the folder `PPSA99706`.
+
+Your saved games are in `/data/tabletennis/saved/` and stay.
+<!-- install: end -->
 
 ## Controls
 
@@ -86,11 +115,13 @@ sh tools/ps5/build.sh
 |**Touch pad**, pressed|change the camera|
 |**Options**|pause|
 
-In the menus, Cross accepts and Circle goes back.
+The game's menus show the buttons of the Xbox 360. **A is Cross, B is Circle, X is Square, Y is Triangle, START is Options.**
 
 ## Settings
 
-Hold **R3** and press **left** on the directional pad, at any time after the logos. Changes work at once and are kept.
+Hold **R3** and press **left** on the directional pad, at any time after the logos. Changes work at once and are kept. Circle closes the menu.
+
+**A good start:** 4K, edge smoothing Fast, sharpness High, motion blur Off. The speeds above were measured with these and HD textures.
 
 |Setting|Choices|At first|
 |-|-|-|
@@ -105,14 +136,14 @@ Hold **R3** and press **left** on the directional pad, at any time after the log
 |**Controller speaker**|Off, Low, Medium, High, Max|Medium|
 |**Show FPS**|Off, On|Off|
 
-**A good start:** 4K, edge smoothing Fast, sharpness High, motion blur Off. The speeds above were measured with these and HD textures.
-
 ## Problems and questions
 
 <details>
-<summary><b>A message says that the game's files are missing</b></summary>
+<summary><b>The app says "Your copy of the game was not found", or wants to install the game again</b></summary>
 
-The app looks for `game/assets/assets.rpf` in `/data/tabletennis/`, then in the folder `tabletennis` of each USB drive. Check that this path is exactly right, and that no folder is nested twice.
+It has not found the prepared files, or something is wrong with them. The page names the file. On a computer, `python3 setup_game.py doctor FOLDER` checks all of them.
+
+On a USB drive, the folder `tabletennis` has to be at the top.
 </details>
 
 <details>
@@ -130,7 +161,7 @@ At the first start the console prepares the shaders and keeps them in `/data/tab
 <details>
 <summary><b>The game is slower than here</b></summary>
 
-Switch on "Show FPS", and "Motion blur" off. The ready-made OpenGL library costs a little speed; [docs/PS5.md](docs/PS5.md#a-faster-opengl-library) says how to build it without that.
+Switch on "Show FPS", and "Motion blur" off. The ready-made OpenGL library is slower than the one used here; [docs/PS5.md](docs/PS5.md#a-faster-opengl-library) says how to build that one.
 </details>
 
 <details>
@@ -170,10 +201,10 @@ What helps every system belongs into the [original project](https://github.com/O
 ## Thanks
 
 - [OZORDI/tt-decomp](https://github.com/OZORDI/tt-decomp), for the decompilation that all of this stands on
-- [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk), [ps5-native-app-boilerplate](https://github.com/BlackBearRevived/ps5-native-app-boilerplate) and ps5-opengl, for the tools that make a PS5 app possible
+- [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk), [ps5-native-app-boilerplate](https://github.com/BlackBearRevived/ps5-native-app-boilerplate) and [ps5-opengl](https://github.com/BlackBearRevived/ps5-opengl), for the tools that make a PS5 app possible
 
 ## Legal
 
-This project is for educational and preservation purposes. It does not come from Rockstar Games, Take-Two or Sony, and none of them has approved it. All names belong to their owners. You must own a legal copy of the game.
+This project is for educational and preservation purposes. It does not come from Rockstar Games, Take-Two or Sony, and none of them has approved it. All names belong to their owners, and so does what the pictures on this page show of the game. You must own a legal copy of the game.
 
 The code is under CC0, except for the parts named in [docs/DECOMPILATION.md](docs/DECOMPILATION.md#legal). A built app contains parts of tools under the GPL version 3, so it can only be passed on under those terms, with its source ([details](docs/PS5.md#build)).

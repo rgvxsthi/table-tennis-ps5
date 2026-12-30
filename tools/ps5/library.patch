@@ -1,4 +1,4 @@
-A patch for ps5-opengl (https://github.com/BlackBearReloaded/ps5-opengl), under the license of that library, GPL-3.0-or-later.
+A patch for ps5-opengl (https://github.com/BlackBearRevived/ps5-opengl), under the license of that library, GPL-3.0-or-later.
 A longer queue to the graphics chip, shorter sleeps while the library waits, and counters for its waits.
 
 --- a/src/platform/ps5_scanout.h

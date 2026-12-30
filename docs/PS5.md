@@ -9,7 +9,7 @@ Nothing of the game is in the app. You need your own copy of the Xbox 360 disc.
 |Works|Not finished|
 |-|-|
 |Menus, movies, music and sound, whole matches|The picture falls below 60 per second in some slow-motion shots and replays|
-|Mostly 57 to 60 pictures per second in matches, at 3840x2160 with smooth edges and HD textures|Slight glitches on the hands during fast shots|
+|60 pictures per second in most of a match, at 3840x2160 with smooth edges and HD textures|Slight glitches on the hands during fast shots|
 |60 pictures per second in the menus and movies, also with HD videos; saved games, settings and the menu for them|Two players on one console, and playing online: tried on Linux only|
 |DualSense with vibration, light and up to four controllers; its speaker plays the player's own hits, the net, the focus meter, the umpire, the serve stance, and a heartbeat at match point|The installer: tried on Linux only|
 |The game in the internal storage or on a USB drive||
@@ -42,7 +42,26 @@ Before you replace the app, close the game: Options button, "Close Game".
 
 ## Bring your copy of the game
 
-The app converts your own copy at its first start, on the console. No computer is needed for that.
+There are two ways. Both make the same folder `tabletennis`, which takes 4.2 GB.
+
+### With a computer
+
+`setup_game.py` in the top folder of this repository does it on Windows, macOS and Linux with Python 3.9 or newer. It was tried on macOS and Linux, not on Windows yet.
+
+|Command|What it does|
+|-|-|
+|`python3 setup_game.py`|asks for your copy and for a place, then does the rest|
+|`python3 setup_game.py check COPY`|says whether your copy is the right one and complete|
+|`python3 setup_game.py prepare COPY PLACE`|makes the folder `tabletennis` in PLACE, and checks it|
+|`python3 setup_game.py doctor FOLDER`|names each file in a folder `tabletennis` that is missing or damaged|
+
+COPY is an `.iso` file or a folder with the files of the disc. If the script is stopped, the same command goes on where it was. It gets NumPy by itself, once, into the folder `.setup`.
+
+Then copy the folder to `/data/tabletennis` on the console, or keep it at the top of a USB drive that stays connected.
+
+### With the app
+
+The app can convert your copy at its first start, on the console. **This was tried on Linux, not on a console yet.**
 
 1. You need one of these, of the edition for the USA and Europe:
    - an image of the Xbox 360 disc, a file that ends in `.iso`. Images with other data in front of the game's part work too.
@@ -65,7 +84,8 @@ Your copy is only read, never changed. Afterwards the game does not need it any 
 |What you see|What to do|
 |-|-|
 |The console is switched off, the app is closed or you stop it|Start the app again and choose "Go on". Finished files are kept|
-|"Your copy of the game was not found"|The page names the copies that it saw and why they cannot be used. Another edition or game does not work. Connect the drive and choose "Search again"|
+|"Replace the converted files?"|The folder has converted files that the app cannot use, for instance of another version. "Keep them" changes nothing. "Replace them" deletes them and converts your copy again|
+|"Your copy of the game was not found"|The page names the copies that it saw and why they cannot be used, and the file that is missing or damaged in an installation. Another edition or game does not work. Connect the drive and choose "Search again"|
 |"There is not enough room", "The drive is full"|Delete something on that drive and choose "Try again"|
 |"The installation has stopped"|Look whether the drive is still connected. If it stops at the same file each time, your copy is damaged|
 |The game was on a USB drive that is not connected|Connect it and choose "Search again"|
@@ -101,8 +121,6 @@ The app looks for a folder `tabletennis` with a finished installation: first whe
     sce_sys/
 ```
 
-You can also convert the archives on Linux with `convert_archives` ([README](DECOMPILATION.md#linux)) and copy the files of the disc to `game` and the result to `converted`. Then the app has nothing to ask.
-
 The app writes these, always to the internal storage:
 
 |Path|Content|
@@ -129,13 +147,13 @@ The settings are a small menu over the game, which goes on behind it. A line at 
 
 ## Build
 
-On Linux with Clang 18, LLD 18, CMake, Ninja and Python 3 with pyelftools. The tools for the console are not in this repository:
+On Linux with Clang 18, LLD 18, CMake, Ninja, Python 3 with pyelftools, `curl` and `shasum`. The tools for the console are not in this repository:
 
 |Variable|Folder of|Tried with|
 |-|-|-|
 |`PS5_APP_TEMPLATE`|[ps5-native-app-boilerplate](https://github.com/BlackBearRevived/ps5-native-app-boilerplate)||
 |`PS5_PAYLOAD_SDK`|[ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk); the template downloads it to `.deps/native/ps5-payload-sdk`|0.50|
-|`PS5_OPENGL`|the SDK of ps5-opengl, unpacked|1.0.4|
+|`PS5_OPENGL`|the SDK of ps5-opengl, [from its release](https://github.com/BlackBearRevived/ps5-opengl/releases/tag/v1.0.4), unpacked|1.0.4|
 
 ```bash
 export PS5_APP_TEMPLATE=~/ps5-native-app-boilerplate
@@ -147,6 +165,8 @@ export TT_LLVM=/usr/lib/llvm-18
 sh tools/assets/ffmpeg/build.sh ps5      # the decoders for sounds and movies, once
 sh tools/ps5/build.sh                    # the app: build_ps5/PPSA99706
 ```
+
+If something is missing, `tools/ps5/build.sh` lists all of it and says how to get it.
 
 The app has the icon of the template. For another one, put your own `icon0.png` into `sce_sys`. Pictures and music from the game do not belong into this repository or into an app that you give away.
 
@@ -161,6 +181,8 @@ export PS5_ASYNC_NATIVE_PREP=0 PS5_NATIVE_PREP_WORKERS=2 PS5_DRAW_GPU_TIMESTAMPS
 export PS5_DRAW_PROFILE=0                # the only difference from the release
 bash toolchain/install-ps5-opengl-gl46.sh build/sdk/no-profile
 ```
+
+[`tools/ps5/library.patch`](../tools/ps5/library.patch) makes the library wait less: a longer queue to the graphics chip and shorter sleeps. Apply it to the source of ps5-opengl 1.0.4 before the script runs: `patch -p1 < library.patch`. With it and this version of the renderer, about 5 of 100 pictures of a session of 24 minutes with a whole match, its slow motion and its replays were late, instead of 17 before. The patch is under the license of that library, GPL-3.0-or-later.
 
 `PS5_OPENGL` is then a folder with two others in it: the result, named `sdk`, and `native-app` from the release. The game runs with the library of the release too.
 

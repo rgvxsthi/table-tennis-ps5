@@ -16,7 +16,7 @@ Two extras for the versions with OpenGL (PlayStation 5 and Linux). Both are opti
 
 - **The files of your disc** in `gamefiles/`, as for the [conversion of the game](DECOMPILATION.md#linux): `gamefiles/assets/assets.rpf` and `gamefiles/movies/`
 - **A computer with a fast graphics chip.** Tried on a Mac with an M5 and 24 GB of memory. The tools can also use a chip of NVIDIA (`cuda`), or only the processor, but then the videos take days: about 45 seconds for each of their 8,000 pictures. Neither has been tried for everything.
-- **Python 3.11 or later**
+- **Python 3.11 or later**, on macOS or Linux. The tool for the textures does not run on Windows
 - **[FFmpeg](https://ffmpeg.org) 5.1 or later**, only for the videos: `brew install ffmpeg` on a Mac, `sudo apt install ffmpeg` on Ubuntu
 - **Free space:** about 1 GB for the Python packages, and 6 GB for the textures while they are made
 
