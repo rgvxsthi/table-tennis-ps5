@@ -1,9 +1,10 @@
 # toolchain.cmake: builds the game for the PlayStation 5. tools/ps5/build.sh uses it.
 #
-# Three environment variables name what it needs; docs/PS5.md says where each is from:
+# These environment variables name what it needs; docs/PS5.md says where each is from:
 #     PS5_PAYLOAD_SDK      ps5-payload-sdk: the C library and the console's libraries to link against
 #     PS5_APP_TEMPLATE     ps5-native-app-boilerplate: the compiler's options and the start of a native app
 #     PS5_OPENGL           ps5-opengl: OpenGL
+#     TT_LLVM              LLVM 18, which also reads the layouts of the game's classes (tools/assets/layout.py)
 set(CMAKE_SYSTEM_NAME FreeBSD)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)
 set(TT_PS5 ON)
