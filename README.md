@@ -60,6 +60,8 @@ Other PS5 models and firmwares may work, but nobody has tried them yet. [Tell us
 
 To save time on the console, prepare the files on a computer instead: step 1 of the next part.
 
+Do you want another icon, and music on the home screen? [Make your own package](docs/PS5.md#with-your-own-icon-and-the-music-of-the-game).
+
 ### With your own build
 
 **1. Prepare the game, on Windows, macOS or Linux.** Get the code: [download it](https://github.com/rgvxsthi/table-tennis-ps5/archive/refs/heads/ps5.zip) and unpack it, or use git. You need [Python](https://www.python.org/downloads/) 3.9 or newer. In a terminal, in the folder of the code:

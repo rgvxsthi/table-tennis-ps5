@@ -50,6 +50,20 @@ python3 ps5-pkgkit.pyz build PPSA99706 -o TableTennis.pkg
 
 It was installed with PS Upload on firmware 14.23. If the app was registered as a folder before, remove that first; the saved games in `/data/tabletennis` stay.
 
+### With your own icon and the music of the game
+
+The released package has an icon that was drawn for this project, and no music on the home screen. The setup script makes a package for you alone, with the music that plays for Jesper in the character viewer. It takes the music from your own copy:
+
+```bash
+python3 setup_game.py package /path/to/your/copy TableTennis-app.zip MyTableTennis.pkg --icon icon.png
+```
+
+- `TableTennis-app.zip` is a `.zip` file with the app. Release v0.9.0 does not have one: use the folder `PPSA99706` from your own build in its place.
+- `--icon` takes a picture that you have saved. Without it, the icon stays as it is. [This one by r_dsgnd](https://www.steamgriddb.com/icon/119196) at SteamGridDB fits: open the page and save the picture. The script does not fetch it, because the terms of that site do not allow programs to do that.
+- It needs Python 3.11 or newer and FFmpeg, and gets [ps5-at9-converter](https://github.com/BlackBearRevived/ps5-at9-converter) and [ps5-pkgkit](https://github.com/BlackBearRevived/ps5-pkgkit) by itself into `.setup`.
+
+Install the new package in place of the app. Do not give it away: the music belongs to the game.
+
 ### Access to the storage
 
 An app sees `/data` and the USB drives only if something gives it access. ShadowMount+ does that when the app starts, so it has to run before. Without access the app says "The app cannot use the storage". Other ways were not tried.

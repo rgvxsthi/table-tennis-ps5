@@ -5,6 +5,9 @@
     python3 setup_game.py check COPY            is this the right disc, and is it complete?
     python3 setup_game.py prepare COPY PLACE    makes the folder PLACE/tabletennis; run it again if it was stopped
     python3 setup_game.py doctor FOLDER         checks a folder "tabletennis" and names what is wrong
+    python3 setup_game.py package COPY APP NEW.pkg [--icon PICTURE]
+                                                makes a package of the app with music from your copy, and with your icon.
+                                                APP is the .zip file of the release or a folder PPSA99706. Needs FFmpeg
 
     prepare ... --hd-textures                   also makes larger textures: 2.7 GB more, 45 minutes on a Mac with M5
     prepare ... --hd-videos                     also makes larger videos: 0.4 GB more, 65 minutes; needs FFmpeg
@@ -24,6 +27,8 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -40,6 +45,17 @@ MOVIE_COUNT = 69
 ARCHIVES_SIZE = 2_720_000_000       # converted
 WORKER_MEMORY = 3 << 30
 HD_TEXTURES_SIZE, HD_VIDEOS_SIZE = 5_600_000_000, 500_000_000      # while they are made; the textures are put in order at the end
+
+# For "package". pip compares them with these checksums.
+TOOLS = "https://github.com/BlackBearRevived/"
+WHEELS = {
+    "ps5at9": TOOLS + "ps5-at9-converter/releases/download/v0.1.1/ps5_at9_converter-0.1.1-py3-none-any.whl"
+              "#sha256=33c5b3ba269c8ccc978cc869bb02cc4a0d8ab6def040f22669aabb94513966ef",
+    "ps5_pkgkit": TOOLS + "ps5-pkgkit/releases/download/v0.3.0/ps5_pkgkit-0.3.0-py3-none-any.whl"
+                  "#sha256=71e087cb516503c3c47d255d7be665dfa4f9c858c8f47d78ad41b41f08c49759",
+}
+GET_FFMPEG = "macOS: brew install ffmpeg. Ubuntu: sudo apt install ffmpeg. Windows: winget install ffmpeg, then open a new window."
+MUSIC, SONG = "music.xwb", 10       # what plays in the character viewer for Jesper
 
 
 class Problem(Exception):
@@ -327,8 +343,7 @@ Then start the app.""")
 def check_hd(place, wants_textures, wants_videos):
     """Says before the long work what is missing for it."""
     if wants_videos and not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
-        raise Problem("The HD videos need FFmpeg. macOS: brew install ffmpeg. Ubuntu: sudo apt install ffmpeg. "
-                      "Windows: winget install ffmpeg, then open a new window.")
+        raise Problem("The HD videos need FFmpeg. " + GET_FFMPEG)
     import torch
     if not (torch.cuda.is_available() or torch.backends.mps.is_available()):
         raise Problem("PyTorch finds no graphics chip that it can use, and without one HD takes days. Nothing was changed.\n"
@@ -360,6 +375,64 @@ def make_hd(copy, place, wants_textures, wants_videos):
             if e.code:
                 raise
     print("\nSwitch HD on in the game: hold R3, press left on the directional pad.")
+
+
+# ── A package of one's own ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+def read_song(copy):
+    """The song as a file that FFmpeg can read. The game has it as XMA2, in a wave bank (XWB) of the console."""
+    from tools.assets.rpf import Archive
+    sounds = Archive(copy.read(SOUNDS), SOUNDS)
+    bank = sounds.read(next(entry for entry in sounds.entries if entry.path.lower() == MUSIC))
+    parts = [struct.unpack_from(">II", bank, 8 + 8 * i) for i in range(5)]      # place and size
+    entry_size, = struct.unpack_from(">I", bank, parts[0][0] + 72)
+    length, sound, at, size = struct.unpack_from(">4I", bank, parts[1][0] + SONG * entry_size)
+    length, channels, rate = length >> 4, sound >> 1 & 7, sound >> 4 & 0x3FFFF
+    data = bytes(bank[parts[4][0] + at:parts[4][0] + at + size])
+    more = struct.pack("<HIIIIIIIBBH", 1, 3, length, 0x10000, 0, length, 0, 0, 0, 4, -(-size // 0x10000))
+    form = struct.pack("<HHIIHHH", 0x166, channels, rate, channels * rate * 2, channels * 2, 16, len(more)) + more
+    chunks = b"WAVEfmt " + struct.pack("<I", len(form)) + form + b"data" + struct.pack("<I", size) + data
+    return b"RIFF" + struct.pack("<I", len(chunks)) + chunks
+
+
+def run_tool(what, *command, **options):
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options)
+    if result.returncode != 0:
+        raise Problem(f"{what} failed:\n{result.stdout.decode(errors='replace').strip()[-2000:]}")
+
+
+def make_package(copy, app, target, icon):
+    ffmpeg = "ffmpeg", "-nostdin", "-v", "error", "-y", "-i"
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        if app.is_dir():
+            shutil.copytree(app, folder / "app/PPSA99706")
+        else:
+            with zipfile.ZipFile(app) as f:
+                f.extractall(folder / "app")
+        title = folder / "app/PPSA99706"
+        if not (title / "eboot.bin").is_file() or not (title / "sce_sys/param.json").is_file():
+            raise Problem(f"{app} is not the app. Take the .zip file of the release, or a folder PPSA99706 with eboot.bin in it.")
+        if icon:
+            # The console takes 512 x 512. What is transparent gets a dark ground.
+            run_tool("Reading the icon", *ffmpeg, icon, "-filter_complex",
+                     "[0]scale=512:512:force_original_aspect_ratio=decrease,format=rgba[icon];color=0x301014:s=512x512[ground];"
+                     "[ground][icon]overlay=(W-w)/2:(H-h)/2,format=rgb24", "-frames:v", "1", title / "sce_sys/icon0.png")
+        print("Making the music for the home screen ...", flush=True)
+        (folder / "song.xma").write_bytes(read_song(copy))
+        run_tool("Reading the music", *ffmpeg, folder / "song.xma", "-ar", "48000", folder / "song.wav")
+        run_tool("Converting the music", sys.executable, "-m", "ps5at9", "-i", folder / "song.wav", "-o", title / "sce_sys/snd0.at9",
+                 "--duration", "max", "--fade-in", "0.05", "--fade-out", "3")
+        print("Making the package ...", flush=True)
+        run_tool("Making the package", sys.executable, "-m", "ps5_pkgkit", "build", title, "-o", folder / "new.pkg")
+        run_tool("Checking the package", sys.executable, "-m", "ps5_pkgkit", "verify", folder / "new.pkg")
+        shutil.move(folder / "new.pkg", target)
+    print(f"""
+Done: {target}
+
+It is for you alone: the music belongs to the game. Close the game and install this package in place of the app.
+Your folder "tabletennis" with the saved games stays as it is.""")
+    return 0
 
 
 # ── Doctor ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -493,7 +566,8 @@ def get_packages(*names):
             print(f"Getting {', '.join(names)}, once, into {PRIVATE}", flush=True)
             if not python.exists() or subprocess.run([python, "-m", "pip", "--version"], capture_output=True).returncode != 0:
                 subprocess.run([sys.executable, "-m", "venv", "--clear", PRIVATE], check=True)
-            subprocess.run([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", *names], check=True)
+            subprocess.run([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                            *(WHEELS.get(name, name) for name in names)], check=True)
     except (subprocess.CalledProcessError, OSError):
         raise Problem(f"{', '.join(names)} could not be installed. Look whether you are online. On Ubuntu and Debian you also need: "
                       "sudo apt install python3-venv")
@@ -521,11 +595,12 @@ def ask_yes(question):
 
 def main():
     parser = argparse.ArgumentParser(usage=__doc__.partition("\n\n")[2], add_help=True)
-    parser.add_argument("command", nargs="?", choices=("check", "prepare", "doctor"))
+    parser.add_argument("command", nargs="?", choices=("check", "prepare", "doctor", "package"))
     parser.add_argument("paths", nargs="*", type=Path)
     parser.add_argument("--hd", action="store_true")
     parser.add_argument("--hd-textures", action="store_true")
     parser.add_argument("--hd-videos", action="store_true")
+    parser.add_argument("--icon", type=Path)
     options = parser.parse_args()
     if sys.version_info < (3, 9):
         raise Problem("This needs Python 3.9 or newer.")
@@ -539,16 +614,18 @@ def main():
         options.hd_videos = ask_yes("   Larger videos? 65 minutes, 0.4 GB more, little to see. Needs FFmpeg.")
         # The script may start itself again, with a Python that has the packages: it must not ask again.
         sys.argv[1:] = ["prepare", *map(str, options.paths), *["--hd-textures"] * options.hd_textures, *["--hd-videos"] * options.hd_videos]
-    if len(options.paths) != (2 if options.command == "prepare" else 1):
+    if len(options.paths) != {"prepare": 2, "package": 3}.get(options.command, 1):
         parser.error("wrong number of paths")
     wants_textures, wants_videos = options.hd or options.hd_textures, options.hd or options.hd_videos
     wants_hd = wants_textures or wants_videos
     if wants_hd and options.command != "prepare":
         parser.error("--hd is only for prepare")
-    if wants_hd and sys.version_info < (3, 11):
-        raise Problem("HD needs Python 3.11 or newer.")
+    if options.icon and options.command != "package":
+        parser.error("--icon is only for package")
+    if (wants_hd or options.command == "package") and sys.version_info < (3, 11):
+        raise Problem("HD and packages need Python 3.11 or newer.")
     first = options.paths[0].expanduser()
-    get_packages("numpy", *["torch", "spandrel"] * wants_hd)
+    get_packages("numpy", *["torch", "spandrel"] * wants_hd, *WHEELS if options.command == "package" else ())
     if options.command == "doctor":
         return doctor(Place(first.resolve()))
     copy = Copy(first)
@@ -556,6 +633,16 @@ def main():
     print(f"This is the right disc, and it is complete: {first}")
     if options.command == "check":
         return 0
+    if options.command == "package":
+        app, target = (path.expanduser() for path in options.paths[1:])
+        for path in (app, *[options.icon] * bool(options.icon)):
+            if not path.exists():
+                raise Problem(f"There is nothing at {path}.")
+        if target.suffix.lower() != ".pkg" or not target.resolve().parent.is_dir():
+            raise Problem(f"{target} has to be the name of a new .pkg file in a folder that exists.")
+        if not shutil.which("ffmpeg"):
+            raise Problem("This needs FFmpeg. " + GET_FFMPEG)
+        return make_package(copy, app, target, options.icon)
     place = options.paths[1].expanduser().resolve()
     if not place.is_dir():
         raise Problem(f"There is no folder or drive {place}.")
