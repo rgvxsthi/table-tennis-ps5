@@ -263,7 +263,7 @@ int64_t ReadTicks() {
 }
 
 #if TT_PLATFORM_PS5
-extern "C" __attribute__((weak)) WaitTimes ps5_wait_times;      // the library as it is published does not have it
+extern "C" __attribute__((weak)) WaitTimes ps5_wait_times{};      // stays zero with the library as it is published
 #endif
 
 /** Since the last call. The library's thread must have nothing to do. */
@@ -271,12 +271,10 @@ WaitTimes TakeWaitTimes() {
     WaitTimes times{};
 #if TT_PLATFORM_PS5
     static WaitTimes s_last{};
-    if (&ps5_wait_times != nullptr) {
-        const WaitTimes now = ps5_wait_times;
-        times = {now.m_queue - s_last.m_queue, now.m_queueCount - s_last.m_queueCount, now.m_screen - s_last.m_screen,
-                 now.m_screenCount - s_last.m_screenCount, now.m_batches - s_last.m_batches};
-        s_last = now;
-    }
+    const WaitTimes now = ps5_wait_times;
+    times = {now.m_queue - s_last.m_queue, now.m_queueCount - s_last.m_queueCount, now.m_screen - s_last.m_screen,
+             now.m_screenCount - s_last.m_screenCount, now.m_batches - s_last.m_batches};
+    s_last = now;
 #endif
     return times;
 }
