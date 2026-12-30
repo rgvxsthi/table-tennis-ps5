@@ -17,6 +17,7 @@ import hashlib
 import json
 import multiprocessing
 import re
+import signal
 import struct
 import sys
 import time
@@ -27,7 +28,7 @@ from . import rules
 from .image import Image
 from .layout import OUTPUT, ROOT, Layouts
 from .resource import Resource
-from .rpf import FOLDER, HEADER, Archive
+from .rpf import FOLDER, HEADER, Archive, Entry
 from .store import Store
 
 VERSION = 3             # to be raised when a change of the converter changes what it writes; the game wants the same number
@@ -84,27 +85,37 @@ def root_of(path):
     return next((root for pattern, root in ROOTS if re.search(pattern, path)), None)
 
 
-working = None          # for the processes of prepare(): the converter and its tasks
+working = None          # for the processes of prepare(): the converter
 
 
-def attempt_task(number):
-    converter, tasks = working
-    path, archive, entry, _ = tasks[number]
-    return number, *converter.attempt(path, archive.read(entry))
+def start_worker(*arguments):
+    global working
+    signal.signal(signal.SIGINT, signal.SIG_IGN)            # Ctrl+C is for the first process, which ends the others
+    working = Converter(None, [], *arguments)
+
+
+def attempt_task(task):
+    number, path, stored, size = task
+    archive = Archive.__new__(Archive)
+    archive.data, archive.name = stored, path
+    return number, *working.attempt(path, archive.read(Entry(path, 0, len(stored), size)))
 
 
 class Converter:
-    def __init__(self, store, wanted, check):
+    def __init__(self, store, wanted, check, console=None, host=None):
+        """The layouts come from the compilers if there are none."""
         self.store, self.wanted, self.check = store, [w.lower() for w in wanted], check
         self.count, self.missing, self.failed = Counter(), Counter(), []
         self.tried = set()                                      # files that failed in this run
-        self.console, self.host = Layouts("console"), Layouts("macos")
+        self.console, self.host = console or Layouts("console"), host or Layouts("macos")
+        self.rules = RuleDigests(self.console)
+        self.digests = {name: self.host.digest(name) for name in self.host.classes}
+        if console is not None:
+            return
         old = rules.without_member(self.console.classes)
         if old:
             raise SystemExit(f"rules.py names classes or members that do not exist any more: {', '.join(old)}")
-        self.rules = RuleDigests(self.console)
         phone = Layouts("ios")
-        self.digests = {name: self.host.digest(name) for name in self.host.classes}
         different = [n for n, d in self.digests.items() if n not in phone.classes or phone.digest(n) != d]
         if different:
             raise SystemExit(f"macOS and iOS lay out {len(different)} classes differently ({different[:3]}): this needs two sets")
@@ -177,25 +188,29 @@ class Converter:
         self.count["converted" if stored is None else "copied"] += 1
         return record
 
-    def prepare(self, path, name, jobs):
+    def prepare(self, top, name, jobs):
         """Converts the resource files of an archive in several processes; run() then finds them in the store."""
-        global working
         tasks = []
-        for full, archive, entry in Archive.open(path).walk(name.lower() + "/"):
+        for full, archive, entry in top.walk(name.lower() + "/"):
             if full.endswith(".xeck") and root_of(full) is not None and self.is_wanted(full):
                 source = hashlib.sha256(bytes(archive.data[entry.offset:entry.offset + entry.stored])).hexdigest()
                 if not self.is_new(full, source):
                     tasks.append((full, archive, entry, source))
         if len(tasks) < 2:
             return
-        working = self, tasks
-        # The children are copies of this process, so they have the layouts and the archive already.
-        with multiprocessing.get_context("fork").Pool(min(jobs, len(tasks)), maxtasksperchild=4) as pool:
-            for number, *result in pool.imap_unordered(attempt_task, range(len(tasks))):
+        # New processes, which every system has. They get each file when it is its turn.
+        todo = ((i, full, bytes(archive.data[entry.offset:entry.offset + entry.stored]), entry.size)
+                for i, (full, archive, entry, _) in enumerate(tasks))
+        with multiprocessing.get_context("spawn").Pool(min(jobs, len(tasks)), start_worker, (self.check, self.console, self.host),
+                                                       maxtasksperchild=4) as pool:
+            for number, *result in pool.imap_unordered(attempt_task, todo):
                 full, _, _, source = tasks[number]
                 self.keep(full, source, *result)
-                print(f"{full}: {'FAILED' if result[0] is None else 'done'}", flush=True)
+                self.tell(full, result[0] is not None)
                 self.store.save()
+
+    def tell(self, path, is_done):
+        print(f"{path}: {'done' if is_done else 'FAILED'}", flush=True)
 
     def archive(self, archive, path):
         """Returns (size, pieces, classes, number of files) of an archive that has the converted files, with a new index."""
@@ -243,9 +258,9 @@ class Converter:
         place, length = self.store.put(first)
         return end, [[0, length, length, place], *pieces], classes, number_of_files
 
-    def run(self, path, name):
+    def run(self, top, name):
         self.folder = {}
-        size, pieces, classes, files = self.archive(Archive.open(path), name)
+        size, pieces, classes, files = self.archive(top, name)
         if size > LIMIT:
             raise ValueError(f"{name} would have {size} bytes; the last place that the game can name is {LIMIT}")
         self.store.save()                                       # the pieces must be there before the map
@@ -286,8 +301,8 @@ def main():
         name = path.relative_to(options.game).as_posix()
         try:
             if options.jobs > 1:
-                converter.prepare(path, name, options.jobs)
-            size = converter.run(path, name)
+                converter.prepare(Archive.open(path), name, options.jobs)
+            size = converter.run(Archive.open(path), name)
             if size:
                 print(f"{name}: {size} bytes")
         except (ValueError, OSError) as e:

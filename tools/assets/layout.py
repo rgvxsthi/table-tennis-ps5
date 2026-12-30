@@ -21,8 +21,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from elftools.dwarf.dwarfinfo import DebugSectionDescriptor, DwarfConfig, DWARFInfo
-from elftools.elf.elffile import ELFFile
+try:
+    from elftools.dwarf.dwarfinfo import DebugSectionDescriptor, DwarfConfig, DWARFInfo
+    from elftools.elf.elffile import ELFFile
+except ImportError:
+    ELFFile = None              # setup_game.py has the layouts in a file, see Layouts.read
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -156,6 +159,14 @@ class Layouts:
                 elif name.startswith("std::array<"):    # the same for ppc_headers/array
                     for m in c["members"]:
                         m["name"] = {"__elems_": "e"}.get(m["name"], m["name"])
+
+    @classmethod
+    def read(cls, target, classes):
+        """With the classes out of the file that export_tables.py --data has written: this needs no compiler."""
+        layouts = cls.__new__(cls)
+        layouts.target, layouts.classes, layouts.enums, layouts._seen = target, classes, {}, {}
+        layouts.pointer_size = 4 if target == "console" else 8
+        return layouts
 
     @staticmethod
     def _text(die, name):

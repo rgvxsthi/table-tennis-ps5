@@ -1,7 +1,8 @@
 """export_tables.py: writes what the installer in the program needs to convert the files of the game: the layouts of the classes
 on the console and on the host, and the rules of rules.py, as tables for C++ (src/installer/class_tables.hpp).
 
-    python3 -m tools.assets.export_tables TARGET FILE       TARGET: macos, ios or linux; used by CMakeLists.txt
+    python3 -m tools.assets.export_tables TARGET FILE       TARGET: macos, ios, linux or ps5; used by CMakeLists.txt
+    python3 -m tools.assets.export_tables --data TARGET FILE    the layouts as JSON, for setup_game.py, which has no compiler
 
 rules.py and the headers of the game stay the only descriptions. An expression of a rule becomes a list of small steps for the
 machine in src/installer/resource_reader.cpp.
@@ -9,6 +10,7 @@ machine in src/installer/resource_reader.cpp.
 
 import ast
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -255,11 +257,26 @@ class Tables:
             rows("kUsers", "char* const", [f'"{n}",' for n in self.texts]),
             rows("kRoots", "Root", [f'{{"{path}", {self.class_numbers[root]}}},' for path, root in roots])])
         head = (f"const uint32_t kConverterVersion = {VERSION};\nconst uint32_t kResourceMark = 0x{MARK:X};\n")
-        digest = hashlib.sha256((head + body).encode()).hexdigest()[:16]
+        digest = self.digest = hashlib.sha256((head + body).encode()).hexdigest()[:16]
         return f"// Made by tools/assets/export_tables.py\n{head}const uint64_t kTablesDigest = 0x{digest}ull;\n{body}"
 
 
+    def data(self):
+        """The classes that a file of the game can have, one in each line."""
+        self.write()
+        out = [f'"converter": {VERSION}', f'"digest": "{self.digest}"', f'"numbers": {json.dumps(self.class_numbers)}']
+        for side, layouts in (("console", self.console), ("host", self.host)):
+            classes = {}
+            for name in self.class_numbers:
+                layouts.reach(name, classes)
+            out.append(f'"{side}": {{\n' + ",\n".join(f"{json.dumps(n)}: {json.dumps(classes[n])}" for n in sorted(classes)) + "\n}")
+        return "{\n" + ",\n".join(out) + "\n}\n"
+
+
 def main():
+    if sys.argv[1:2] == ["--data"]:
+        Path(sys.argv[3]).write_text(Tables(sys.argv[2]).data())
+        return
     target, output = sys.argv[1:3]
     Path(output).write_text(Tables(target).write())
 
