@@ -13,6 +13,7 @@
 #include "../button_script.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 
 #include "host_pad.h"
@@ -147,6 +148,10 @@ bool hostInput_GetPad(uint32_t user, XINPUT_GAMEPAD* pad) {
     pad->sThumbLY = GetAxis(static_cast<uint8_t>(255 - state.m_leftY));
     pad->sThumbRX = GetAxis(state.m_rightX);
     pad->sThumbRY = GetAxis(static_cast<uint8_t>(255 - state.m_rightY));
+    constexpr int kHalfWay = 16384;
+    if (pad->wButtons != 0 || std::abs(pad->sThumbLX) > kHalfWay || std::abs(pad->sThumbLY) > kHalfWay) {
+        padGame_SetUsed(static_cast<int>(user));
+    }
     return true;
 }
 

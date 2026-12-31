@@ -41,6 +41,8 @@ void hostPad_SetMotors(int index, uint8_t low, uint8_t high);
 void hostPad_Hit(int index, float speed);
 /** Likewise, for the ball at the net or the edge of the table. */
 void hostPad_Tick(int index);
+/** Likewise, for a move in a menu. */
+void hostPad_Tap(int index, padLogic::MenuMove move);
 /** The sound of the heart starts now, and the beats go with it. Any thread. */
 void hostPad_StartHeart(int index);
 /** The light becomes white for a moment. */
@@ -50,4 +52,6 @@ void hostPad_AddSound(int index, const float* samples, uint32_t count);
 
 /** Once in each update of the game, in its main thread; see pad_game.cpp. */
 void padGame_Update();
+/** Somebody uses this controller now: a button or a stick. */
+void padGame_SetUsed(int index);
 #endif

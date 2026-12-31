@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <string_view>
 #include <utility>
 
 namespace padLogic {
@@ -39,6 +40,13 @@ constexpr float kHitFrequency = 160.0f;
 // The ball at the net or at the edge of the table.
 constexpr float kTickStrength = 0.2f, kTickLength = 0.004f, kTickFrequency = 320.0f;
 constexpr float kTickPause = 0.3f;      // the ball can touch the net several times in a row
+// The menus: strength, length and frequency of a tap. As strong as a normal hit: with 0.12 for 4 ms nobody felt them.
+struct Tap {
+    float m_strength, m_length, m_frequency;
+};
+constexpr Tap kMoveTap = {0.45f, 0.012f, 160.0f}, kSelectTap = {0.70f, 0.018f, 160.0f};
+constexpr Tap kBackTap = {0.60f, 0.018f, 110.0f}, kRefuseTap = {0.60f, 0.024f, 75.0f};
+constexpr uint64_t kTapWait = 500;      // milliseconds since the last input; the menus also move by themselves
 // The heart at match point, until the ball is served: two soft beats, the second one a little later and weaker.
 constexpr float kHeartStrength = 0.22f, kHeartSecondStrength = 0.14f;
 constexpr float kHeartLength = 0.035f, kHeartFrequency = 55.0f;
@@ -172,6 +180,23 @@ private:
     float m_level = 0.0f, m_decay = 0.0f, m_step = 0.0f, m_phase = 0.0f;
 };
 
+/** What happens in a menu. */
+enum MenuMove { kNoMove, kMove, kSelect, kBack, kRefuse, kMenuMoveCount };
+constexpr const char* kMenuMoveNames[kMenuMoveCount] = {"", "a move", "a choice", "the way back", "nothing there"};
+
+/** By the sound that the game plays for it, with the bank in front. */
+inline MenuMove GetMenuMove(std::string_view sound) {
+    if (sound.substr(0, 4) != "HUD:") {
+        return kNoMove;
+    }
+    sound.remove_prefix(4);
+    if (sound.substr(0, 11) == "MENU_SCROLL" || sound == "PAGE_CHANGE") {
+        return kMove;
+    }
+    return sound == "SELECT" || sound == "MENU_SELECT" ? kSelect : sound == "BACK" ? kBack
+           : sound == "ERROR" || sound == "NAV_STOP"   ? kRefuse : kNoMove;
+}
+
 /** Everything that the two actuators play, as samples, left and right side by side. */
 class Actuators {
 public:
@@ -189,6 +214,12 @@ public:
         m_framesToTick = static_cast<int32_t>(tuning::kTickPause * kSampleRate);
         m_tick = Pulse(tuning::kTickStrength, tuning::kTickLength, tuning::kTickFrequency);
         return true;
+    }
+
+    void Tap(MenuMove move) {
+        const tuning::Tap& tap = move == kMove ? tuning::kMoveTap : move == kSelect ? tuning::kSelectTap
+                                 : move == kBack ? tuning::kBackTap : tuning::kRefuseTap;
+        m_tap = Pulse(tap.m_strength, tap.m_length, tap.m_frequency);
     }
 
     /** The game's sound of the heart begins now. */
@@ -211,7 +242,7 @@ public:
             if (period > 0 || m_heartFrame < 0) {
                 Beat(period);
             }
-            const float pulses = m_hit.Next() + m_tick.Next() + m_heart.Next();
+            const float pulses = m_hit.Next() + m_tick.Next() + m_tap.Next() + m_heart.Next();
             for (uint32_t side = 0; side < 2; ++side) {
                 m_motorLevels[side] += (wanted[side] - m_motorLevels[side]) * kGlide;
                 const float motor = m_motorLevels[side] * std::sin(m_motorPhases[side]);
@@ -236,7 +267,7 @@ private:
 
     static float Turn(float phase) { return phase >= kTurn ? phase - kTurn : phase; }
 
-    Pulse    m_hit, m_tick, m_heart;
+    Pulse    m_hit, m_tick, m_tap, m_heart;
     int32_t  m_framesToTick = 0;
     int32_t  m_heartFrame = 0;      // below 0: the first beat is still to come
     float    m_motorLevels[2] = {}, m_motorPhases[2] = {};

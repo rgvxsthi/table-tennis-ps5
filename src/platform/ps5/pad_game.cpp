@@ -243,7 +243,9 @@ rage::xaudVoice* GetSilentVoice() {
 
 // ── the other moments ───────────────────────────────────────────────────────
 
-bool s_hasHeartbeat = false;
+bool     s_hasHeartbeat = false;
+int      s_usedController = 0;      // the last one that somebody used
+uint64_t s_usedTime = 0;
 
 /** At match point for either side, from the moment when the players get ready until the ball is hit. */
 void SetHeartbeat(bool isOn) {
@@ -315,6 +317,19 @@ void padGame_Update() {
     }
     for (int i = 0; i < kHostPadCount; ++i) {
         hostPad_SetGame(i, games[i]);
+    }
+}
+
+void padGame_SetUsed(int index) {
+    s_usedController = index;
+    s_usedTime = GetMilliseconds();
+}
+
+/** In a match only for its menus. */
+void hostEvents_FlatSound(const char* name) {
+    const padLogic::MenuMove move = padLogic::GetMenuMove(name);
+    if (move != padLogic::kNoMove && !GetPlayers().m_isPlaying && GetMilliseconds() - s_usedTime <= padLogic::tuning::kTapWait) {
+        hostPad_Tap(s_usedController, move);
     }
 }
 

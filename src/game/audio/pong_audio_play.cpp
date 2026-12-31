@@ -13,6 +13,7 @@
 #include "pong_audio_data.hpp"
 #include "pong_audio_manager.hpp"
 #include "graphics/draw_frames.h"
+#include "platform/host_events.hpp"
 #include "rage/debug_log.h"
 #include "rage/math/random.hpp"
 #include "rage/math/scaled_sum.hpp"
@@ -97,6 +98,7 @@ void pongAudioManager::PlayMenuSound(const char* pCue) {
         panTable = 7;
     } else if (std::strstr(aSound, "MENU_SCROLL_MUSIC")) {
         if (GetManager()->m_pMusicPlayer->IsPlaying(kPongMusicFrontend)) {
+            hostEvents_FlatSound(aSound);
             return;
         }
         panTable = 5;
@@ -110,6 +112,7 @@ void pongAudioManager::PlayMenuSound(const char* pCue) {
 /** pongAudioManager::Play2dSound @ 0x821B5ED8 | size: 0xE4 */
 void pongAudioManager::Play2dSound(const char* pName, rage::audControlGroup* pGroup, uint32_t panTable, float volume,
                                    float reverbVolume) {
+    hostEvents_FlatSound(pName);
     rage::audControlPool* const pPool = GetManager()->m_pControlPool;
     rage::audControl* const pControl = pPool ? pPool->Get(false, true) : nullptr;
     if (!pControl) {

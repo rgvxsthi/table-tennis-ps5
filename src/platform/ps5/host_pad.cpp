@@ -62,6 +62,7 @@ struct Pad {
     std::atomic<float>    m_heartPeriod{0.0f};
     std::atomic<float>    m_hitSpeed{0.0f};     // of a hit that was not played yet
     std::atomic<bool>     m_hasTick{false}, m_hasFlash{false}, m_hasHeartStart{false};
+    std::atomic<padLogic::MenuMove> m_menuMove{padLogic::kNoMove};      // likewise
     padLogic::SoundRing   m_sound;
 };
 
@@ -373,6 +374,7 @@ void* RunSound(void* argument) {
         const bool isPlaying = input.m_isUsed && (game & kIsPlaying) != 0;
         const float speed = pad.m_hitSpeed.exchange(0.0f, std::memory_order_relaxed);
         const bool hasTick = pad.m_hasTick.exchange(false, std::memory_order_relaxed);
+        const padLogic::MenuMove menuMove = pad.m_menuMove.exchange(padLogic::kNoMove, std::memory_order_relaxed);
         if (speed > 0.0f) {
             std::fprintf(stderr, "[pad] controller %d: strength %.2f, %s\n", index,
                          static_cast<double>(padLogic::GetHitStrength(speed)),
@@ -384,6 +386,10 @@ void* RunSound(void* argument) {
             }
             if (hasTick && isPlaying && outputs.m_vibration.Tick()) {
                 std::fprintf(stderr, "[pad] controller %d: a tick\n", index);
+            }
+            if (menuMove != padLogic::kNoMove && input.m_isUsed) {
+                outputs.m_vibration.Tap(menuMove);
+                std::fprintf(stderr, "[pad] controller %d: %s in a menu\n", index, padLogic::kMenuMoveNames[menuMove]);
             }
             if (pad.m_hasHeartStart.exchange(false, std::memory_order_relaxed)) {
                 outputs.m_vibration.StartHeart();
@@ -475,6 +481,10 @@ void hostPad_Hit(int index, float speed) {
 
 void hostPad_Tick(int index) {
     s_pads[index].m_hasTick.store(true, std::memory_order_relaxed);
+}
+
+void hostPad_Tap(int index, padLogic::MenuMove move) {
+    s_pads[index].m_menuMove.store(move, std::memory_order_relaxed);
 }
 
 void hostPad_StartHeart(int index) {
