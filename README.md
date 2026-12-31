@@ -2,7 +2,7 @@
 
 **Play *Rockstar Games Presents Table Tennis* (Xbox 360, 2006) as a native app on a PS5 that can start homebrew.**
 
-[![Latest version](https://img.shields.io/github/v/release/rgvxsthi/table-tennis-ps5?label=version)](https://github.com/rgvxsthi/table-tennis-ps5/releases/latest) [![Downloads](https://img.shields.io/github/downloads/rgvxsthi/table-tennis-ps5/total?label=downloads)](https://github.com/rgvxsthi/table-tennis-ps5/releases)
+[![Latest version](https://img.shields.io/github/v/release/rgvxsthi/table-tennis-ps5?label=version)](https://github.com/rgvxsthi/table-tennis-ps5/releases/latest) [![Downloads](https://img.shields.io/github/downloads/rgvxsthi/table-tennis-ps5/total?label=downloads)](https://github.com/rgvxsthi/table-tennis-ps5/releases) [![Listed on Decomp Buddy](https://img.shields.io/badge/Decomp%20Buddy-listed-e0a53a)](https://decompbuddy.com/games/rockstar-games-presents-table-tennis-playstation)
 
 ![The main menu of the game](docs/images/main-menu.jpg)
 
