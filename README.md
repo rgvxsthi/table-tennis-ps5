@@ -54,7 +54,7 @@ Other PS5 models and firmwares may work, but nobody has tried them yet. [Tell us
 
 ### With the package
 
-1. [Download](https://github.com/rgvxsthi/table-tennis-ps5/releases/latest) `TableTennis-PS5-v0.9.0.pkg`, and install it with your package installer.
+1. [Download](https://github.com/rgvxsthi/table-tennis-ps5/releases/latest) `TableTennis-PS5-v1.0.0.pkg`, and install it with your package installer.
 2. Put your `.iso` file or the folder with the files of your disc on a USB drive (exFAT for an `.iso`), or into `/data`.
 3. Start ShadowMount+, then the app. It converts your copy once and then starts the game. More about that [below](#the-installer-in-the-app).
 
